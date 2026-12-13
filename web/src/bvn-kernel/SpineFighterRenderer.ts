@@ -489,33 +489,44 @@ export class SpineFighterRenderer {
         inst.skeleton.updateWorldTransform(Physics.update);
       }
 
-      // Alice-in-Cradle dynamic squash-and-stretch + attack lunge lean
+      // Alice-in-Cradle dynamic squash-and-stretch + hitstop victim vibration + attack startup/lunge
       let squashX = 1.0;
       let squashY = 1.0;
       let leanRad = 0;
+      let vibrateX = 0;
 
       if (fighter.hitFlashFrames > 0) {
-        squashX = 0.85;
-        squashY = 1.15;
-        leanRad = -fighter.direct * 0.16;
-      } else if (fighter.actionState === FighterActionState.ATTACK_ING) {
-        squashX = 1.1;
-        squashY = 0.94;
-        leanRad = fighter.direct * 0.1;
+        squashX = 0.82;
+        squashY = 1.18;
+        leanRad = -fighter.direct * 0.2;
+        // High-frequency horizontal hitstop vibration!
+        vibrateX = (Math.random() - 0.5) * 11;
+      } else if (fighter.actionState === FighterActionState.ATTACK_ING && fighter.currentMove) {
+        if (fighter.moveFrame < fighter.currentMove.activeStart) {
+          // Anticipation coil pullback
+          squashX = 0.92;
+          squashY = 1.06;
+          leanRad = -fighter.direct * 0.12;
+        } else {
+          // Explosive strike lunge follow-through
+          squashX = 1.15;
+          squashY = 0.91;
+          leanRad = fighter.direct * 0.16;
+        }
       } else if (fighter.actionState === FighterActionState.DASH) {
-        squashX = 1.16;
-        squashY = 0.88;
-        leanRad = fighter.direct * 0.18;
+        squashX = 1.18;
+        squashY = 0.86;
+        leanRad = fighter.direct * 0.2;
       } else if (fighter.actionState === FighterActionState.JUMP && fighter.vy < -6) {
-        squashX = 0.9;
-        squashY = 1.12;
+        squashX = 0.89;
+        squashY = 1.14;
       }
 
       ctx.save();
       if (fighter.invincibleFrames > 0 && Math.floor(fighter.invincibleFrames / 3) % 2 === 0) {
         ctx.globalAlpha = 0.58;
       }
-      ctx.translate(fighter.x, fighter.y + inst.offsetY);
+      ctx.translate(fighter.x + vibrateX, fighter.y + inst.offsetY);
       if (fighter.actionState === FighterActionState.HURT_DOWN || !fighter.isAlive) {
         ctx.rotate(-fighter.direct * 1.15);
         ctx.translate(0, 20);

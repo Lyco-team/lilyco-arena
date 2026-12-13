@@ -442,9 +442,10 @@ export class FighterMain {
 
     const heavy = hitVO.isHeavy();
     fx.spawnHitSparks(hitX, hitY, heavy ? "#fb7185" : "#38bdf8", heavy, hitVO.hitx || 1);
-    fx.spawnText(hitX, hitY - 26, `-${dmg}`, heavy ? "#fb7185" : "#ffffff", heavy ? 22 : 17);
-    fx.triggerHitstop(hitVO.hitstopFrames);
-    fx.triggerShake(heavy ? 8 : 3.5, heavy ? 10 : 6);
+    fx.spawnText(hitX, hitY - 26, `-${dmg}`, heavy ? "#fb7185" : "#ffffff", heavy ? 24 : 18);
+    // Weighty Alice-in-Cradle hitstop: 5f light, 9-14f heavy/finisher!
+    fx.triggerHitstop(Math.max(heavy ? 9 : 5, hitVO.hitstopFrames));
+    fx.triggerShake(heavy ? 10 : 4.5, heavy ? 12 : 7);
 
     if (attacker) {
       attacker.comboCount++;
@@ -616,12 +617,15 @@ export class FighterMain {
       this.vx *= 0.84;
 
       if (this.moveFrame === this.currentMove.activeStart) {
+        // Explosive active-frame forward lunge snap for weighty sword feel!
+        this.vx += this.direct * (this.currentMove.moveVx ? this.currentMove.moveVx * 0.9 : 4.2);
+        fx.spawnDustPuff(this.x, this.y, 4);
         fx.spawnSlashArc(
           this.x + this.direct * (this.currentMove.boxOffsetX * 0.75),
           this.y + this.currentMove.boxOffsetY,
           this.direct,
           this.currentMove.slashColor,
-          this.currentMove.boxW * 0.6
+          this.currentMove.boxW * 0.72
         );
         if (this.currentMove.projectile) {
           const p = this.currentMove.projectile;
@@ -656,6 +660,36 @@ export class FighterMain {
             }),
             hitTargets: new Set<string>(),
           });
+        }
+      }
+
+      // Hit-confirm cancel! Once a normal attack connects, allow instant Skill/Bisha/Dash cancel!
+      if (this.moveHitSet.size > 0 && this.currentMove.state === FighterActionState.ATTACK_ING) {
+        if (input.bishaPressed && this.qi >= 100 && this.startMove(input.up && this.qi >= 200 ? "sbs" : "bs", fx)) {
+          this.applyPhysics(fx);
+          return;
+        }
+        if (input.skillPressed) {
+          const sm: MoveId = input.up ? "zh2" : input.down ? "zh3" : "zh1";
+          if (this.startMove(sm, fx)) {
+            this.applyPhysics(fx);
+            return;
+          }
+        }
+        if (input.dashPressed && this.hasEnergy(24, true)) {
+          this.currentMove = null;
+          this.useEnergy(24);
+          this.actionState = FighterActionState.DASH;
+          this.dashFrames = 11;
+          this.invincibleFrames = 9;
+          this.isAllowBeHit = false;
+          this.vx = this.direct * 16.5;
+          this.vy = 0;
+          combatAudio.playDash();
+          fx.spawnDustPuff(this.x, this.y, 7);
+          fx.spawnGhost(this.x, this.y, this.direct, this.archetype.accentColor);
+          this.applyPhysics(fx);
+          return;
         }
       }
 
@@ -1162,6 +1196,26 @@ export class BvnFightWorld {
           ? overrideEnemyInputs[idx - 1]
           : enemy.computeAiInput(p1);
       enemy.update(enemyInput, this.fighters, this.bullets, this.fx);
+    }
+
+    // Fighter-vs-Fighter body pushbox separation (prevents clipping through opponent on melee lunges)
+    for (let i = 0; i < this.fighters.length; i++) {
+      const a = this.fighters[i];
+      if (!a.isAlive || a.actionState === FighterActionState.DASH || a.invincibleFrames > 0) continue;
+      for (let j = i + 1; j < this.fighters.length; j++) {
+        const b = this.fighters[j];
+        if (!b.isAlive || b.team === a.team || b.actionState === FighterActionState.DASH || b.invincibleFrames > 0) continue;
+        if (Math.abs(a.y - b.y) > 70) continue;
+        const minGap = 44;
+        const dx = b.x - a.x;
+        const absDx = Math.abs(dx);
+        if (absDx < minGap) {
+          const push = (minGap - absDx) * 0.5;
+          const dir = dx >= 0 ? 1 : -1;
+          a.x = Math.max(48, Math.min(GameConfig.WORLD_WIDTH - 48, a.x - dir * push));
+          b.x = Math.max(48, Math.min(GameConfig.WORLD_WIDTH - 48, b.x + dir * push));
+        }
+      }
     }
 
     // Melee HitVO vs Hurtbox collision
