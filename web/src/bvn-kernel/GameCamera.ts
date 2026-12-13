@@ -57,10 +57,12 @@ export class GameCamera {
   applyTransform(
     ctx: CanvasRenderingContext2D,
     shakeX: number,
-    shakeY: number
+    shakeY: number,
+    zoomPunch = 0
   ): void {
+    const z = this.zoom + zoomPunch;
     ctx.translate(GameConfig.VIEW_WIDTH * 0.5 + shakeX, GameConfig.VIEW_HEIGHT * 0.5 + shakeY);
-    ctx.scale(this.zoom, this.zoom);
+    ctx.scale(z, z);
     ctx.translate(-this.x, -this.y);
   }
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { combatAudio } from "../bvn-kernel/CombatAudio";
 import { BvnFightWorld, GameMode, HudSnapshot, InputSnapshot } from "../bvn-kernel/FighterMain";
 import { FIGHTER_ROSTER } from "../bvn-kernel/FighterState";
 import { GameConfig, STAGE_PLATFORMS } from "../bvn-kernel/GameConfig";
@@ -35,6 +36,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   const [assetsReady, setAssetsReady] = useState(false);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [debugBoxes, setDebugBoxes] = useState(false);
+  const [sfxMuted, setSfxMuted] = useState(false);
   const debugRef = useRef(false);
   const customModRef = useRef<string | null>(customModKey);
   const reportedRef = useRef(false);
@@ -177,9 +179,14 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
       ctx.fill();
       ctx.restore();
 
-      // 2. World-space camera transform
+      // 2. World-space camera transform (with Alice-in-Cradle directional punch & zoom-punch)
       ctx.save();
-      world.camera.applyTransform(ctx, world.fx.shakeX, world.fx.shakeY);
+      world.camera.applyTransform(
+        ctx,
+        world.fx.shakeX + world.fx.punchX,
+        world.fx.shakeY + world.fx.punchY,
+        world.fx.zoomPunch
+      );
 
       // MapleStory multi-tier floating platforms + stone ground
       for (const plat of STAGE_PLATFORMS) {
@@ -548,6 +555,17 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !sfxMuted;
+              combatAudio.muted = next;
+              setSfxMuted(next);
+            }}
+            className="rounded-lg bg-slate-800 px-2.5 py-1 font-bold text-slate-200 hover:bg-slate-700"
+          >
+            {sfxMuted ? "🔇 静音" : "🔊 打击音效"}
+          </button>
           <button
             type="button"
             onClick={() => setDebugBoxes((v) => !v)}

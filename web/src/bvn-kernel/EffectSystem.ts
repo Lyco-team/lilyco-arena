@@ -1,11 +1,12 @@
+import { combatAudio } from "./CombatAudio";
+
 /**
  * Ported from 5DPLAY-Game-Studio/BleachVsNaruto (BVN 3.7)
- * Sources:
- *  - EffectBlackBackHandler.as (ultimate cut-in black freeze)
- *  - EffectShadowHandler.as (dash after-image silhouettes)
- *  - EffectShakeHandler.as (screen shake)
- *  - EffectSlowHandler.as (KO / super slow-mo)
- *  - EffectHitHandler.as (hit sparks, guard blue sparks, guard break, slash arcs, substitution log)
+ * + Upgraded with Alice-in-Cradle / Katana ZERO high-impact combat juice:
+ *   - Directional camera punch + heavy zoom-punch + white impact flash frame
+ *   - High-velocity elongated speed-streak hit sparks
+ *   - Multi-layered crescent slash ribbons (outer glow + crisp white core)
+ *   - Ground dust puffs on dash/land/bounce
  */
 
 export interface GhostAfterImage {
@@ -27,7 +28,7 @@ export interface HitSpark {
   maxLife: number;
   color: string;
   size: number;
-  kind: "spark" | "ring" | "smoke" | "slash" | "log";
+  kind: "streak" | "ring" | "smoke" | "slash" | "log" | "dust";
   angle?: number;
   radius?: number;
 }
@@ -61,6 +62,11 @@ export class BvnEffectSystem {
 
   shakeX = 0;
   shakeY = 0;
+  punchX = 0;
+  punchY = 0;
+  zoomPunch = 0;
+  screenFlashAlpha = 0;
+
   private shakeFrames = 0;
   private shakePower = 0;
 
@@ -88,6 +94,16 @@ export class BvnEffectSystem {
     this.shakeFrames = Math.max(this.shakeFrames, frames);
   }
 
+  /** Alice-in-Cradle directional camera recoil + micro zoom punch */
+  triggerImpactPunch(dirX: number, heavy = false): void {
+    this.punchX = Math.sign(dirX || 1) * (heavy ? 12 : 5.5);
+    this.punchY = heavy ? -4.5 : -1.8;
+    if (heavy) {
+      this.zoomPunch = 0.055;
+      this.screenFlashAlpha = 0.24;
+    }
+  }
+
   triggerSlow(frames: number, scale = 0.28): void {
     this.slowFrames = Math.max(this.slowFrames, frames);
     this.slowScale = scale;
@@ -111,45 +127,69 @@ export class BvnEffectSystem {
       casterX,
       casterY,
     };
-    this.triggerShake(8, 14);
+    this.triggerShake(9, 14);
+    this.zoomPunch = 0.08;
+    combatAudio.playUltimate();
   }
 
   spawnGhost(x: number, y: number, direct: 1 | -1, color: string, w = 52, h = 112): void {
-    this.ghosts.push({ x, y, direct, color, alpha: 0.55, w, h });
+    this.ghosts.push({ x, y, direct, color, alpha: 0.52, w, h });
     if (this.ghosts.length > 24) this.ghosts.shift();
   }
 
-  spawnSlashArc(x: number, y: number, direct: 1 | -1, color: string, radius = 64): void {
+  spawnDustPuff(x: number, y: number, count = 6): void {
+    for (let i = 0; i < count; i++) {
+      this.sparks.push({
+        x: x + (Math.random() - 0.5) * 26,
+        y: y - 4,
+        vx: (Math.random() - 0.5) * 4.2,
+        vy: -0.8 - Math.random() * 2.2,
+        life: 16 + Math.floor(Math.random() * 8),
+        maxLife: 24,
+        color: "#cbd5e1",
+        size: 7 + Math.random() * 7,
+        kind: "dust",
+      });
+    }
+  }
+
+  spawnSlashArc(x: number, y: number, direct: 1 | -1, color: string, radius = 68): void {
+    combatAudio.playSlash(radius >= 58);
     this.sparks.push({
       x,
       y,
-      vx: direct * 2.5,
+      vx: direct * 3.2,
       vy: 0,
-      life: 11,
-      maxLife: 11,
+      life: 12,
+      maxLife: 12,
       color,
-      size: 6,
+      size: 7,
       kind: "slash",
-      angle: direct === 1 ? -0.35 : Math.PI + 0.35,
+      angle: direct === 1 ? -0.3 : Math.PI + 0.3,
       radius,
     });
   }
 
-  spawnHitSparks(x: number, y: number, color: string, heavy = false): void {
-    const count = heavy ? 16 : 9;
+  spawnHitSparks(x: number, y: number, color: string, heavy = false, dirX = 1): void {
+    combatAudio.playHit(heavy);
+    this.triggerImpactPunch(dirX, heavy);
+    const count = heavy ? 18 : 11;
+    const baseAngle = dirX >= 0 ? 0 : Math.PI;
     for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = (heavy ? 5 : 3) + Math.random() * (heavy ? 8 : 5);
+      // Cone bias in the direction of the strike for weighty knockback readability
+      const spread = (Math.random() - 0.5) * (heavy ? 2.1 : 1.7);
+      const a = i < count * 0.7 ? baseAngle + spread : Math.random() * Math.PI * 2;
+      const spd = (heavy ? 8 : 5.5) + Math.random() * (heavy ? 12 : 7);
       this.sparks.push({
         x,
         y,
         vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd - 1.2,
-        life: 14 + Math.floor(Math.random() * 10),
-        maxLife: 24,
-        color,
-        size: heavy ? 4.5 : 3,
-        kind: "spark",
+        vy: Math.sin(a) * spd - 1.0,
+        life: 12 + Math.floor(Math.random() * 8),
+        maxLife: 20,
+        color: i % 3 === 0 ? "#ffffff" : color,
+        size: heavy ? 4.2 : 2.8,
+        kind: "streak",
       });
     }
     this.sparks.push({
@@ -160,26 +200,54 @@ export class BvnEffectSystem {
       life: 12,
       maxLife: 12,
       color,
-      size: 3,
+      size: heavy ? 4.5 : 3,
       kind: "ring",
-      radius: heavy ? 56 : 34,
+      radius: heavy ? 68 : 38,
     });
   }
 
   spawnGuardSparks(x: number, y: number, broken = false): void {
+    combatAudio.playGuard(broken);
     const color = broken ? "#fb7185" : "#38bdf8";
-    this.spawnHitSparks(x, y, color, broken);
+    this.triggerImpactPunch(1, broken);
+    for (let i = 0; i < (broken ? 16 : 8); i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 4 + Math.random() * (broken ? 11 : 6);
+      this.sparks.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        life: 14,
+        maxLife: 14,
+        color,
+        size: broken ? 4 : 2.6,
+        kind: "streak",
+      });
+    }
+    this.sparks.push({
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      life: 11,
+      maxLife: 11,
+      color,
+      size: 3.5,
+      kind: "ring",
+      radius: broken ? 72 : 42,
+    });
     this.spawnText(
       x,
       y - 34,
-      broken ? "BREAK!" : "GUARD",
+      broken ? "GUARD BREAK!" : "GUARD",
       broken ? "#fb7185" : "#7dd3fc",
-      broken ? 22 : 16
+      broken ? 24 : 16
     );
   }
 
-  /** BVN Substitution (替身术) wooden log + ninja smoke poof */
   spawnSubstitutionVfx(x: number, y: number): void {
+    combatAudio.playSubstitution();
     this.sparks.push({
       x,
       y: y - 34,
@@ -211,6 +279,7 @@ export class BvnEffectSystem {
   }
 
   spawnEnergyExplodeVfx(x: number, y: number, color: string): void {
+    combatAudio.playUltimate();
     this.sparks.push({
       x,
       y: y - 55,
@@ -221,9 +290,9 @@ export class BvnEffectSystem {
       color,
       size: 6,
       kind: "ring",
-      radius: 170,
+      radius: 180,
     });
-    this.spawnHitSparks(x, y - 55, color, true);
+    this.spawnHitSparks(x, y - 55, color, true, 1);
     this.spawnText(x, y - 115, "灵压爆发 · 霸体!", color, 22);
     this.triggerShake(10, 14);
   }
@@ -232,7 +301,7 @@ export class BvnEffectSystem {
     this.texts.push({
       x,
       y,
-      vy: -1.6,
+      vy: -1.8,
       text,
       color,
       size,
@@ -242,6 +311,11 @@ export class BvnEffectSystem {
   }
 
   update(): void {
+    this.punchX *= 0.72;
+    this.punchY *= 0.72;
+    this.zoomPunch *= 0.82;
+    this.screenFlashAlpha *= 0.72;
+
     if (this.blackBack.active) {
       this.blackBack.framesLeft--;
       if (this.blackBack.framesLeft <= 0) {
@@ -271,7 +345,7 @@ export class BvnEffectSystem {
     }
 
     for (let i = this.ghosts.length - 1; i >= 0; i--) {
-      this.ghosts[i].alpha -= 0.045;
+      this.ghosts[i].alpha -= 0.048;
       if (this.ghosts[i].alpha <= 0) this.ghosts.splice(i, 1);
     }
 
@@ -279,15 +353,15 @@ export class BvnEffectSystem {
       const s = this.sparks[i];
       s.x += s.vx;
       s.y += s.vy;
-      if (s.kind === "spark") {
-        s.vy += 0.25;
-        s.vx *= 0.94;
+      if (s.kind === "streak") {
+        s.vx *= 0.89;
+        s.vy = s.vy * 0.89 + 0.18;
       } else if (s.kind === "log") {
         s.vy += 0.38;
         s.angle = (s.angle ?? 0) + 0.14;
-      } else if (s.kind === "smoke") {
-        s.vx *= 0.92;
-        s.vy *= 0.92;
+      } else if (s.kind === "smoke" || s.kind === "dust") {
+        s.vx *= 0.91;
+        s.vy *= 0.91;
       }
       s.life--;
       if (s.life <= 0) this.sparks.splice(i, 1);
@@ -296,14 +370,13 @@ export class BvnEffectSystem {
     for (let i = this.texts.length - 1; i >= 0; i--) {
       const t = this.texts[i];
       t.y += t.vy;
-      t.vy *= 0.94;
+      t.vy *= 0.93;
       t.life--;
       if (t.life <= 0) this.texts.splice(i, 1);
     }
   }
 
   renderWorldVfx(ctx: CanvasRenderingContext2D): void {
-    // Dash after-image silhouettes
     for (const g of this.ghosts) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, g.alpha);
@@ -315,40 +388,55 @@ export class BvnEffectSystem {
       ctx.restore();
     }
 
-    // Hit sparks, rings, slashes, smoke, substitution logs
     for (const s of this.sparks) {
       const ratio = s.life / s.maxLife;
       ctx.save();
-      ctx.globalAlpha = Math.min(1, ratio * 1.25);
+      ctx.globalAlpha = Math.min(1, ratio * 1.35);
 
-      if (s.kind === "spark") {
-        ctx.fillStyle = s.color;
+      if (s.kind === "streak") {
+        // High-velocity elongated anime impact streak
+        ctx.strokeStyle = s.color;
         ctx.shadowColor = s.color;
         ctx.shadowBlur = 10;
+        ctx.lineCap = "round";
+        ctx.lineWidth = Math.max(1.2, s.size * ratio);
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.size * ratio + 1, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x - s.vx * 2.4, s.y - s.vy * 2.4);
+        ctx.stroke();
       } else if (s.kind === "ring") {
-        const r = (s.radius ?? 40) * (1.2 - ratio * 0.7);
+        const r = (s.radius ?? 40) * (1.25 - ratio * 0.72);
         ctx.strokeStyle = s.color;
-        ctx.lineWidth = Math.max(1.5, s.size * ratio * 2);
+        ctx.shadowColor = s.color;
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = Math.max(1.5, s.size * ratio * 2.2);
         ctx.beginPath();
         ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
         ctx.stroke();
       } else if (s.kind === "slash") {
-        const r = (s.radius ?? 62) * (1.15 - ratio * 0.25);
+        // Multi-layered crescent slash ribbon (outer colored glow + crisp white inner edge)
+        const r = (s.radius ?? 68) * (1.2 - ratio * 0.25);
+        const a = s.angle ?? 0;
+        ctx.lineCap = "round";
         ctx.strokeStyle = s.color;
         ctx.shadowColor = s.color;
-        ctx.shadowBlur = 16;
-        ctx.lineWidth = Math.max(2, 10 * ratio);
+        ctx.shadowBlur = 20;
+        ctx.lineWidth = Math.max(3, 15 * ratio);
         ctx.beginPath();
-        const a = s.angle ?? 0;
-        ctx.arc(s.x, s.y, r, a - 0.85, a + 0.85);
+        ctx.arc(s.x, s.y, r, a - 0.95, a + 0.95);
         ctx.stroke();
-      } else if (s.kind === "smoke") {
-        ctx.fillStyle = s.color;
+
+        ctx.strokeStyle = "#ffffff";
+        ctx.shadowBlur = 6;
+        ctx.lineWidth = Math.max(1.5, 5.5 * ratio);
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.size * (1.3 - ratio * 0.4), 0, Math.PI * 2);
+        ctx.arc(s.x, s.y, r + 2, a - 0.75, a + 0.75);
+        ctx.stroke();
+      } else if (s.kind === "smoke" || s.kind === "dust") {
+        ctx.fillStyle = s.color;
+        ctx.globalAlpha = ratio * (s.kind === "dust" ? 0.55 : 0.85);
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size * (1.35 - ratio * 0.45), 0, Math.PI * 2);
         ctx.fill();
       } else if (s.kind === "log") {
         ctx.translate(s.x, s.y);
@@ -367,33 +455,40 @@ export class BvnEffectSystem {
       ctx.restore();
     }
 
-    // Floating damage / status text
     for (const t of this.texts) {
       const ratio = t.life / t.maxLife;
+      const popScale = ratio > 0.82 ? 1.25 : 1.0;
       ctx.save();
       ctx.globalAlpha = Math.min(1, ratio * 1.5);
+      ctx.translate(t.x, t.y);
+      ctx.scale(popScale, popScale);
       ctx.font = `900 ${t.size}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = "center";
       ctx.lineWidth = 4;
       ctx.strokeStyle = "rgba(15,23,42,0.92)";
-      ctx.strokeText(t.text, t.x, t.y);
+      ctx.strokeText(t.text, 0, 0);
       ctx.fillStyle = t.color;
-      ctx.fillText(t.text, t.x, t.y);
+      ctx.fillText(t.text, 0, 0);
       ctx.restore();
     }
   }
 
-  /** Renders BVN EffectBlackBackHandler dramatic ultimate freeze cut-in */
   renderScreenOverlay(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    // Brief white impact flash on heavy hits / guard break
+    if (this.screenFlashAlpha > 0.015) {
+      ctx.save();
+      ctx.fillStyle = `rgba(255, 255, 255, ${this.screenFlashAlpha})`;
+      ctx.fillRect(0, 0, viewW, viewH);
+      ctx.restore();
+    }
+
     if (!this.blackBack.active) return;
 
     const progress = 1 - this.blackBack.framesLeft / this.blackBack.totalFrames;
     ctx.save();
-    // Darkened dramatic backdrop
     ctx.fillStyle = `rgba(2, 6, 23, ${0.78 * (1 - progress * 0.25)})`;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    // Diagonal anime speed-line cut-in ribbon
     ctx.save();
     ctx.translate(viewW * 0.5, viewH * 0.46);
     ctx.rotate(-0.06);
@@ -415,7 +510,6 @@ export class BvnEffectSystem {
     ctx.lineTo(viewW * 0.65, bandH / 2);
     ctx.stroke();
 
-    // Cut-in typography
     const slideX = (1 - Math.min(1, progress * 3.5)) * 120;
     ctx.textAlign = "center";
     ctx.font = "900 14px system-ui, sans-serif";

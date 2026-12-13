@@ -2,4 +2,6 @@ node_modules/
 web/dist/
 server/target/
 *.db
+web/public/local-mods/
+
 

@@ -1,3 +1,4 @@
+import { combatAudio } from "./CombatAudio";
 import { BvnEffectSystem } from "./EffectSystem";
 import {
   FIGHTER_ROSTER,
@@ -440,7 +441,7 @@ export class FighterMain {
     this.hitFlashFrames = 8;
 
     const heavy = hitVO.isHeavy();
-    fx.spawnHitSparks(hitX, hitY, heavy ? "#fb7185" : "#38bdf8", heavy);
+    fx.spawnHitSparks(hitX, hitY, heavy ? "#fb7185" : "#38bdf8", heavy, hitVO.hitx || 1);
     fx.spawnText(hitX, hitY - 26, `-${dmg}`, heavy ? "#fb7185" : "#ffffff", heavy ? 22 : 17);
     fx.triggerHitstop(hitVO.hitstopFrames);
     fx.triggerShake(heavy ? 8 : 3.5, heavy ? 10 : 6);
@@ -729,6 +730,8 @@ export class FighterMain {
       this.isAllowBeHit = false;
       this.vx = this.direct * 16.5;
       this.vy = 0;
+      combatAudio.playDash();
+      fx.spawnDustPuff(this.x, this.y, 7);
       fx.spawnGhost(this.x, this.y, this.direct, this.archetype.accentColor);
       this.applyPhysics(fx);
       return;
@@ -752,6 +755,7 @@ export class FighterMain {
         this.isInAir = true;
         this.vy = -this.archetype.jumpPower;
         this.actionState = FighterActionState.JUMP;
+        fx.spawnDustPuff(this.x, this.y, 5);
       }
     }
 
@@ -1098,6 +1102,7 @@ export class BvnFightWorld {
       }
 
       if (dist < 38) {
+        combatAudio.playLoot();
         if (item.kind === "gold") {
           this.gold += item.value;
           this.score += item.value * 4;

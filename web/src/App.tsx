@@ -22,8 +22,29 @@ export function App() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [customModKey, setCustomModKey] = useState<string | null>(null);
   const [modStatus, setModStatus] = useState<string>(
-    "支持多选本地 Spine 4.2 角色包（.json + .atlas + .png），纯浏览器实时替换 P1 骨骼参战。"
+    "兼容 Spine 4.2 (.json) 与 明日方舟 Spine 3.8 (.skel)！纯浏览器本地加载，不上传服务器。"
   );
+
+  const loadLocalArknights = async (stem: string, label: string) => {
+    try {
+      setModStatus(`正在加载本地明日方舟 Spine 3.8 骨骼：${label} (${stem}.skel) ...`);
+      const modKey = `ark-${stem}`;
+      const loaded = await spineRenderer.loadLocalArknightsUrl(
+        modKey,
+        `/local-mods/${stem}`,
+        stem
+      );
+      spineRenderer.bindCustomModToFighter("p1", modKey);
+      setCustomModKey(modKey);
+      setModStatus(
+        `已加载明日方舟 Spine 3.8「${label}」(${loaded.animations.length} 个战斗骨骼动作: ${loaded.animations
+          .slice(0, 5)
+          .join(", ")})，P1 已实时换装！`
+      );
+    } catch (err) {
+      setModStatus(`本地明日方舟 Mod 加载失败：${String(err)}`);
+    }
+  };
 
   const handleMatchFinish = useCallback(
     async (payload: {
@@ -57,23 +78,23 @@ export function App() {
   const handleModFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const list = Array.from(files);
-    const jsonFile = list.find((f) => /\.json$/i.test(f.name));
+    const skelOrJson = list.find((f) => /\.(skel(\.bytes)?|json)$/i.test(f.name));
     const atlasFile = list.find((f) => /\.atlas(\.txt)?$/i.test(f.name));
     const pngFiles = list.filter((f) => /\.png$/i.test(f.name));
 
-    if (!jsonFile || !atlasFile || pngFiles.length === 0) {
-      setModStatus("请同时选择 3 类文件：.json 骨骼 + .atlas 图集 + .png 贴图。");
+    if (!skelOrJson || !atlasFile || pngFiles.length === 0) {
+      setModStatus("请同时选择 3 类文件：.skel/.json 骨骼 + .atlas 图集 + .png 贴图。");
       return;
     }
 
     try {
-      setModStatus(`正在解析 Spine 骨骼：${jsonFile.name} ...`);
+      setModStatus(`正在解析 Spine 骨骼：${skelOrJson.name} ...`);
       const modKey = `custom-${Date.now()}`;
-      const loaded = await spineRenderer.loadCustomMod(modKey, jsonFile, atlasFile, pngFiles);
+      const loaded = await spineRenderer.loadCustomMod(modKey, skelOrJson, atlasFile, pngFiles);
       spineRenderer.bindCustomModToFighter("p1", modKey);
       setCustomModKey(modKey);
       setModStatus(
-        `已加载本地 Spine Mod「${jsonFile.name}」(${loaded.animations.length} 个骨骼动画)，P1 已实时切换！`
+        `已加载 Spine ${loaded.runtime} Mod「${skelOrJson.name}」(${loaded.animations.length} 个动作)，P1 已实时切换！`
       );
     } catch (err) {
       setModStatus(`Spine Mod 解析失败：${String(err)}`);
@@ -297,17 +318,35 @@ export function App() {
                   )}
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{modStatus}</p>
-                <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-amber-400/50 bg-slate-950/70 px-3 py-4 text-center hover:border-amber-300">
+
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => loadLocalArknights("char_002_amiya", "阿米娅 (3.8)")}
+                    className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25"
+                  >
+                    🧪 本地测: 阿米娅
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadLocalArknights("char_350_surtr", "史尔特尔 42姐 (3.8)")}
+                    className="rounded-lg border border-rose-400/40 bg-rose-500/15 px-2 py-1.5 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25"
+                  >
+                    🧪 本地测: 42姐
+                  </button>
+                </div>
+
+                <label className="mt-2.5 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-amber-400/50 bg-slate-950/70 px-3 py-3 text-center hover:border-amber-300">
                   <span className="text-xs font-bold text-amber-200">
-                    点击多选 .json + .atlas + .png
+                    拖入/多选 .skel/.json + .atlas + .png
                   </span>
                   <span className="mt-1 text-[11px] text-slate-400">
-                    纯本地渲染 · 不上传服务器
+                    双引擎支持 Spine 4.2 & 3.8 · 纯本地渲染
                   </span>
                   <input
                     type="file"
                     multiple
-                    accept=".json,.atlas,.txt,.png"
+                    accept=".skel,.bytes,.json,.atlas,.txt,.png"
                     onChange={(e) => handleModFiles(e.target.files)}
                     className="hidden"
                   />
