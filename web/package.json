@@ -10,6 +10,7 @@
     "preview": "vite preview --port 4890"
   },
   "dependencies": {
+    "@esotericsoftware/spine-canvas": "4.2",
     "@lyco-team/lilyco-ui": "^0.2.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
