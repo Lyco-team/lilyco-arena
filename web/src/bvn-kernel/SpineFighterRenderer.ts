@@ -584,4 +584,92 @@ export class SpineFighterRenderer {
       ctx.restore();
     }
   }
+
+  /** Lightweight Spine 3.8/4.2 character renderer for the 2D Minecraft Open World & Home */
+  renderSandboxActor(
+    ctx: CanvasRenderingContext2D,
+    actorId: string,
+    assetKey: string,
+    x: number,
+    y: number,
+    direct: 1 | -1,
+    role: "idle" | "walk" | "jump" | "attack",
+    dt: number,
+    label?: string
+  ): void {
+    if (!this.renderer42 || this.boundCtx !== ctx) {
+      this.renderer42 = new SkeletonRenderer(ctx);
+      this.renderer42.triangleRendering = true;
+      const s38 = getSpine38();
+      if (s38) {
+        this.renderer38 = new s38.canvas.SkeletonRenderer(ctx);
+        this.renderer38.triangleRendering = true;
+      }
+      this.boundCtx = ctx;
+    }
+
+    let inst = this.instances.get(actorId);
+    if (!inst || inst.assetKey !== assetKey) {
+      if (this.assetCache.has(assetKey)) {
+        this.bindCustomModToFighter(actorId, assetKey);
+        inst = this.instances.get(actorId);
+      }
+    }
+
+    // Soft ground shadow
+    ctx.save();
+    ctx.fillStyle = "rgba(2, 6, 23, 0.38)";
+    ctx.beginPath();
+    ctx.ellipse(x, y + 2, 22, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (inst) {
+      const m = inst.animMap;
+      const desired =
+        role === "attack"
+          ? m.attack
+          : role === "jump"
+            ? m.jump
+            : role === "walk"
+              ? m.walk
+              : m.idle;
+      const loop = role !== "attack";
+      if (inst.currentAnim !== desired && inst.skeleton.data.findAnimation(desired)) {
+        inst.state.setAnimation(0, desired, loop);
+        inst.currentAnim = desired;
+      }
+      inst.state.timeScale = role === "attack" ? 1.8 : 1.05;
+      inst.state.update(dt);
+      inst.state.apply(inst.skeleton);
+      if (inst.runtime === "3.8") {
+        inst.skeleton.updateWorldTransform();
+      } else {
+        inst.skeleton.updateWorldTransform(Physics.update);
+      }
+
+      const scale = inst.scale * 0.72;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(direct * scale, -scale);
+      if (inst.runtime === "3.8" && this.renderer38) {
+        this.renderer38.draw(inst.skeleton);
+      } else {
+        this.renderer42.draw(inst.skeleton);
+      }
+      ctx.restore();
+    }
+
+    if (label) {
+      ctx.save();
+      ctx.font = "700 11px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      const tw = ctx.measureText(label).width + 12;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+      ctx.fillRect(x - tw * 0.5, y - 94, tw, 17);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillText(label, x, y - 82);
+      ctx.restore();
+    }
+  }
 }

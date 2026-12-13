@@ -92,6 +92,10 @@ impl Db {
                 max_combo INTEGER NOT NULL,
                 wave_cleared INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS world_saves (
+                slot TEXT PRIMARY KEY,
+                data_json TEXT NOT NULL
+            );
             ",
         )?;
         Ok(())
@@ -288,6 +292,26 @@ impl Db {
             max_combo: req.max_combo,
             wave_cleared: req.wave_cleared,
         })
+    }
+    pub fn save_world(&self, slot: &str, data_json: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO world_saves (slot, data_json) VALUES (?1, ?2)
+             ON CONFLICT(slot) DO UPDATE SET data_json = excluded.data_json",
+            params![slot, data_json],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_world(&self, slot: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT data_json FROM world_saves WHERE slot = ?1")?;
+        let mut rows = stmt.query(params![slot])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(row.get(0)?))
+        } else {
+            Ok(None)
+        }
     }
 }
 

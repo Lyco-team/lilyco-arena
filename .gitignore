@@ -3,5 +3,7 @@ web/dist/
 server/target/
 *.db
 web/public/local-mods/
+server/local_ark_cache/
+
 
 

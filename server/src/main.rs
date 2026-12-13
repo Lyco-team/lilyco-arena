@@ -1,18 +1,21 @@
+mod arknights;
 mod db;
 
 use axum::{
+    body::Body,
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, State,
+        Path, Query, State,
     },
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
-        IntoResponse,
+        IntoResponse, Response,
     },
     routing::{get, post},
     Json, Router,
 };
+use arknights::DownloadOperatorReq;
 use db::{CreateWorkshopItem, Db, SubmitScore};
 use futures_util::{stream, SinkExt, StreamExt};
 use serde_json::json;
@@ -186,6 +189,100 @@ async fn openui_dashboard(State(state): State<AppState>) -> impl IntoResponse {
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
+#[derive(serde::Deserialize)]
+struct CatalogQuery {
+    q: Option<String>,
+}
+
+async fn arknights_catalog(Query(query): Query<CatalogQuery>) -> impl IntoResponse {
+    let mut list = arknights::curated_catalog();
+    if let Some(q) = query.q {
+        let needle = q.trim().to_lowercase();
+        if !needle.is_empty() {
+            list.retain(|op| {
+                op.id.to_lowercase().contains(&needle)
+                    || op.name_zh.to_lowercase().contains(&needle)
+                    || op.name_en.to_lowercase().contains(&needle)
+                    || op.role.to_lowercase().contains(&needle)
+            });
+        }
+    }
+    Json(json!({ "ok": true, "operators": list }))
+}
+
+async fn arknights_download(Json(req): Json<DownloadOperatorReq>) -> impl IntoResponse {
+    let cid = req.char_id.trim().to_string();
+    match arknights::download_operator(&cid).await {
+        Ok(_) => Json(json!({
+            "ok": true,
+            "char_id": cid,
+            "base_url": format!("/api/arknights/files/{cid}")
+        }))
+        .into_response(),
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+async fn arknights_file(Path((char_id, filename)): Path<(String, String)>) -> impl IntoResponse {
+    let Some(path) = arknights::safe_asset_path(&char_id, &filename) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "read failed").into_response();
+    };
+    let mime = if filename.ends_with(".png") {
+        "image/png"
+    } else if filename.ends_with(".atlas") || filename.ends_with(".txt") {
+        "text/plain; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .body(Body::from(bytes))
+        .unwrap()
+}
+
+async fn load_world_save(
+    State(state): State<AppState>,
+    Path(slot): Path<String>,
+) -> impl IntoResponse {
+    match state.db.load_world(&slot) {
+        Ok(Some(raw)) => {
+            let parsed: serde_json::Value =
+                serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+            Json(json!({ "ok": true, "found": true, "data": parsed })).into_response()
+        }
+        Ok(None) => Json(json!({ "ok": true, "found": false })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn save_world_save(
+    State(state): State<AppState>,
+    Path(slot): Path<String>,
+    Json(payload): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    let raw = payload.to_string();
+    match state.db.save_world(&slot, &raw) {
+        Ok(_) => Json(json!({ "ok": true, "slot": slot })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let db_path = std::env::var("ARENA_DB").unwrap_or_else(|_| "lilyco_arena.db".to_string());
@@ -202,6 +299,10 @@ async fn main() {
         .route("/api/leaderboard", get(list_leaderboard).post(submit_score))
         .route("/api/ws/room/{room_id}", get(ws_room))
         .route("/api/openui/dashboard", get(openui_dashboard))
+        .route("/api/arknights/catalog", get(arknights_catalog))
+        .route("/api/arknights/download", post(arknights_download))
+        .route("/api/arknights/files/{char_id}/{filename}", get(arknights_file))
+        .route("/api/world/save/{slot}", get(load_world_save).post(save_world_save))
         .layer(CorsLayer::permissive())
         .with_state(state);
 

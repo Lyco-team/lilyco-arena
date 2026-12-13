@@ -1,12 +1,13 @@
 [package]
 name = "lilyco-arena-server"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Self-contained Rust backend for Lilyco Arena (UGC Workshop, Leaderboard, WebSocket PvP Room, OpenUI SSE)"
+description = "Self-contained Rust backend for Lilyco Arena (Arknights Spine Downloader, Sandbox World Save, UGC Workshop, Leaderboard, WS PvP, OpenUI SSE)"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
