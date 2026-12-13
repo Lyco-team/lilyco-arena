@@ -1,0 +1,51 @@
+@import "tailwindcss";
+@import "@lyco-team/lilyco-ui/styles.css";
+
+:root,
+[data-arena-skin="iris-night"] {
+  --arena-bg: #121726;
+  --arena-panel: #1b2238;
+  --arena-stroke: #2e3b5c;
+  --arena-ink: #faf7d9;
+  --arena-muted: #9eb0d0;
+  --arena-accent: #4aa9a4;
+  --arena-gold: #f2c047;
+}
+
+[data-arena-skin="crimson-dojo"] {
+  --arena-bg: #191216;
+  --arena-panel: #271a21;
+  --arena-stroke: #523140;
+  --arena-ink: #fff4ec;
+  --arena-muted: #c8a2b1;
+  --arena-accent: #c45c66;
+  --arena-gold: #f2c047;
+}
+
+[data-arena-skin="maple-dawn"] {
+  --arena-bg: #1b1824;
+  --arena-panel: #282236;
+  --arena-stroke: #493e63;
+  --arena-ink: #fff7e8;
+  --arena-muted: #c2b7d9;
+  --arena-accent: #e58840;
+  --arena-gold: #c3ce5f;
+}
+
+[data-arena-skin="moji-calm"] {
+  --arena-bg: #171717;
+  --arena-panel: #212121;
+  --arena-stroke: #3a3a3a;
+  --arena-ink: #ececec;
+  --arena-muted: #a6a6a6;
+  --arena-accent: #10b981;
+  --arena-gold: #e5c07b;
+}
+
+body {
+  margin: 0;
+  background: var(--arena-bg);
+  color: var(--arena-ink);
+  font-family: "Inter", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  transition: background-color 0.35s ease, color 0.35s ease;
+}

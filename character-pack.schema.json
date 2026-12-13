@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-09/schema",
+  "title": "Lilyco Arena Character & Spine Mod Pack",
+  "type": "object",
+  "required": ["id", "name", "author", "licenseZone", "palette", "stats"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "name": { "type": "string" },
+    "author": { "type": "string" },
+    "licenseZone": {
+      "type": "string",
+      "enum": ["original-paid", "original-free", "fan-free-local-only"]
+    },
+    "priceCny": { "type": "number", "minimum": 0 },
+    "spriteUrl": { "type": "string", "description": "Optional PNG/WebP sprite or Spine atlas preview" },
+    "spineJsonUrl": { "type": "string", "description": "Optional Spine skeleton .json for lilyco-spine / spine-view" },
+    "palette": {
+      "type": "object",
+      "required": ["body", "cape", "slash", "aura"],
+      "properties": {
+        "body": { "type": "string" },
+        "cape": { "type": "string" },
+        "slash": { "type": "string" },
+        "aura": { "type": "string" }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "properties": {
+        "speed": { "type": "number" },
+        "reach": { "type": "number" },
+        "ultName": { "type": "string" }
+      }
+    }
+  }
+}
