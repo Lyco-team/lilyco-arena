@@ -1,26 +1,25 @@
-# Lilyco Arena (`冒险王 × BVN` 开源 2D 横版格斗与 UGC 创作平台)
+# Lilyco Arena
 
-> **开源游戏本体免费引流 + UGC 创作者皮肤/动作小人/UI 主题市场抽成**  
-> 基于 **React 19 + TypeScript + `@lyco-team/lilyco-ui@0.2.0`** 与 **Lilyco `rapid-server`** 架构。
+> **BVN 爽快格斗手感 × 冒险岛多层立体关卡 × Spine 2D 骨骼 UGC 创作者工坊**
 
-## 核心特性（MVP 已跑通）
-1. **BVN 格斗手感 × 冒险岛横版地图**：
-   - `A / D` 移动、`W / Space` 二段跳、`Shift / L` 瞬步冲刺
-   - `J / 鼠标左键` 三段轻斩连击、`U / Q` 查克拉必杀技（全屏闪光冲击波）、`I / E` 援助角色召唤（BVN 风格支援突袭）
-   - 多层悬浮平台 + 史莱姆/蘑菇/暗影骑士刷怪 + 爆金币/经验升级
-2. **通用角色包 & 本地 Spine / 精灵图 Mod 加载器**：
-   - 内置 3 套 100% 原创角色皮肤（`星夜剑士`、`绯红忍影`、`青岚术师`），零版权风险。
-   - 支持玩家本地拖入/选择自己的 `Spine` 贴图 / 精灵图或 `character-pack.json`（兼容 `lilyco-spine` / `spine-view` 工作流），**纯本地客户端加载**，平台不托管任何侵权二创付费内容。
-3. **UGC 创作者市场与审核流（原创付费区 vs 同人免费区）**：
-   - 严格区分 **付费原创皮肤 / 客户端 UI 主题区**（创作者 85% 分成，支持实时热切换角色与客户端 UI 皮肤）与 **免费同人 Mod 加载区**。
-   - 内置创作者投稿与 `pending → approved` 站长审核演示工作流。
+本项目是 `Lyco-team` 旗下的开源跨端 2D 动作格斗与横版冒险平台。本体开源免费引流，商业化聚焦于**合规的原创 Spine 角色皮肤、特效包与客户端 UI 主题 UGC 创作者工坊（85% 创作者分成）**。
 
-## 快速启动
+## 核心文档
+
+- 📋 **[项目立案书（Project Charter）](docs/PROJECT_CHARTER.md)** — 产品定位、商业模式、竞品 `/lyco` 调研结论、技术选型与 M0–M4 里程碑。
+- 🧩 **[角色包规范（character-pack.schema.json）](character-pack.schema.json)** — 数据驱动的 Spine 角色与招式配置 Schema。
+
+## 当前原型运行（Web BVN 内核 + Spine 4.2）
+
 ```bash
 cd web
 bun install
 bun run dev
 ```
 
-## 资产包规范
-详见 [`character-pack.schema.json`](./character-pack.schema.json)。
+打开浏览器即可体验当前 Web 原型（移植自 BVN 3.7 `CORE_KernelLogic` 常量与状态机 + `@esotericsoftware/spine-canvas@4.2` 真实骨骼渲染 + 本地 Spine Mod 热加载）。
+
+## 版权与合规说明
+
+- 本仓库内置与官方工坊上架资产仅使用原创、CC0 或官方合法授权的 Spine 2D 示例资源。
+- 任何第三方同人素材仅允许由玩家在本地客户端通过 Mod 加载器自行体验，不纳入官方存储、分发或付费体系。
