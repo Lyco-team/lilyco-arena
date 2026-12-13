@@ -1,32 +1,43 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BvnFightWorld, HudSnapshot, InputSnapshot } from "../bvn-kernel/FighterMain";
+import { BvnFightWorld, GameMode, HudSnapshot, InputSnapshot } from "../bvn-kernel/FighterMain";
 import { FIGHTER_ROSTER } from "../bvn-kernel/FighterState";
 import { GameConfig, STAGE_PLATFORMS } from "../bvn-kernel/GameConfig";
 import { SpineFighterRenderer } from "../bvn-kernel/SpineFighterRenderer";
 
 interface ArenaCanvasProps {
+  mode: GameMode;
   p1ArchetypeId: string;
   p2ArchetypeId: string;
   customModKey: string | null;
   spineRenderer: SpineFighterRenderer;
   matchSeed: number;
+  onMatchFinish?: (payload: {
+    mode: GameMode;
+    characterId: string;
+    score: number;
+    maxCombo: number;
+    waveCleared: number;
+  }) => void;
 }
 
 export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
+  mode,
   p1ArchetypeId,
   p2ArchetypeId,
   customModKey,
   spineRenderer,
   matchSeed,
+  onMatchFinish,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const worldRef = useRef<BvnFightWorld>(new BvnFightWorld(p1ArchetypeId, p2ArchetypeId));
+  const worldRef = useRef<BvnFightWorld>(new BvnFightWorld(p1ArchetypeId, p2ArchetypeId, mode));
   const [hud, setHud] = useState<HudSnapshot>(() => worldRef.current.getHudSnapshot());
   const [assetsReady, setAssetsReady] = useState(false);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [debugBoxes, setDebugBoxes] = useState(false);
   const debugRef = useRef(false);
   const customModRef = useRef<string | null>(customModKey);
+  const reportedRef = useRef(false);
 
   useEffect(() => {
     debugRef.current = debugBoxes;
@@ -36,7 +47,6 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     customModRef.current = customModKey;
   }, [customModKey]);
 
-  // Input buffers
   const heldKeysRef = useRef<Set<string>>(new Set());
   const pressedKeysRef = useRef<Set<string>>(new Set());
 
@@ -44,22 +54,17 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     pressedKeysRef.current.add(code);
   };
 
-  // Load real Spine 4.2 skeletal assets
+  // Preload all 3 Spine 4.2 skeletal fighters so Musou waves & Boss spawn with zero hitch
   useEffect(() => {
     let cancelled = false;
     setAssetsReady(false);
     setAssetError(null);
+    reportedRef.current = false;
 
-    const p1Arch = FIGHTER_ROSTER.find((a) => a.id === p1ArchetypeId) ?? FIGHTER_ROSTER[0];
-    const p2Arch = FIGHTER_ROSTER.find((a) => a.id === p2ArchetypeId) ?? FIGHTER_ROSTER[1];
-
-    Promise.all([
-      spineRenderer.loadArchetypeAsset(p1Arch),
-      spineRenderer.loadArchetypeAsset(p2Arch),
-    ])
+    Promise.all(FIGHTER_ROSTER.map((arch) => spineRenderer.loadArchetypeAsset(arch)))
       .then(() => {
         if (!cancelled) {
-          worldRef.current.resetMatch(p1ArchetypeId, p2ArchetypeId);
+          worldRef.current.resetMatch(p1ArchetypeId, p2ArchetypeId, mode);
           setHud(worldRef.current.getHudSnapshot());
           setAssetsReady(true);
         }
@@ -71,11 +76,25 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [p1ArchetypeId, p2ArchetypeId, matchSeed, spineRenderer]);
+  }, [mode, p1ArchetypeId, p2ArchetypeId, matchSeed, spineRenderer]);
 
-  // Keyboard bindings (BVN classic: WASD + J/K/L/U/I/O/H + F1 HitVO debug)
+  // Report score once when a match finishes
+  useEffect(() => {
+    if (hud.winner && !reportedRef.current && onMatchFinish) {
+      reportedRef.current = true;
+      onMatchFinish({
+        mode: hud.mode,
+        characterId: p1ArchetypeId,
+        score: Math.max(100, hud.score),
+        maxCombo: hud.p1.maxCombo,
+        waveCleared: hud.wave,
+      });
+    }
+  }, [hud.winner, hud.mode, hud.score, hud.p1.maxCombo, hud.wave, p1ArchetypeId, onMatchFinish]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.code === "F1") {
         e.preventDefault();
         setDebugBoxes((v) => !v);
@@ -102,7 +121,6 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     };
   }, []);
 
-  // Main 60Hz BVN fixed-step game loop + Spine 2D Canvas renderer
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -120,27 +138,31 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
       const W = GameConfig.VIEW_WIDTH;
       const H = GameConfig.VIEW_HEIGHT;
 
-      // 1. Twilight Konoha / Soul Society parallax sky backdrop
+      // 1. Parallax twilight sky
       const sky = ctx.createLinearGradient(0, 0, 0, H);
-      sky.addColorStop(0, "#090d1f");
-      sky.addColorStop(0.55, "#172042");
-      sky.addColorStop(1, "#2a1b3d");
+      if (world.mode === "musou") {
+        sky.addColorStop(0, "#0c1428");
+        sky.addColorStop(0.55, "#1b2e4b");
+        sky.addColorStop(1, "#1e3a3a");
+      } else {
+        sky.addColorStop(0, "#090d1f");
+        sky.addColorStop(0.55, "#172042");
+        sky.addColorStop(1, "#2a1b3d");
+      }
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, W, H);
 
-      // Crimson moon & distant clouds (parallax)
       const camOffset = (world.camera.x - GameConfig.WORLD_WIDTH * 0.5) * 0.14;
       ctx.save();
-      ctx.fillStyle = "rgba(251, 113, 133, 0.18)";
+      ctx.fillStyle = world.mode === "musou" ? "rgba(56,189,248,0.16)" : "rgba(251,113,133,0.18)";
       ctx.beginPath();
       ctx.arc(W * 0.74 - camOffset * 0.4, 108, 72, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#ffe4e6";
+      ctx.fillStyle = world.mode === "musou" ? "#e0f2fe" : "#ffe4e6";
       ctx.beginPath();
       ctx.arc(W * 0.74 - camOffset * 0.4, 108, 42, 0, Math.PI * 2);
       ctx.fill();
 
-      // Distant pagoda & mountain silhouette
       ctx.fillStyle = "rgba(15, 23, 42, 0.65)";
       ctx.beginPath();
       ctx.moveTo(0, H);
@@ -167,9 +189,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           gGrad.addColorStop(1, "#020617");
           ctx.fillStyle = gGrad;
           ctx.fillRect(plat.x, plat.y, plat.w, 120);
-          ctx.fillStyle = "#38bdf8";
+          ctx.fillStyle = world.mode === "musou" ? "#34d399" : "#38bdf8";
           ctx.fillRect(plat.x, plat.y, plat.w, 4);
-          // Grid tiles
           ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
           ctx.lineWidth = 1;
           for (let gx = 0; gx <= plat.w; gx += 60) {
@@ -179,20 +200,38 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
             ctx.stroke();
           }
         } else {
-          // Floating MapleStory wooden/stone platform
           ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
           ctx.fillRect(plat.x, plat.y, plat.w, 14);
-          ctx.fillStyle = "#f59e0b";
+          ctx.fillStyle = world.mode === "musou" ? "#34d399" : "#f59e0b";
           ctx.fillRect(plat.x, plat.y, plat.w, 3);
           ctx.strokeStyle = "rgba(251, 191, 36, 0.45)";
           ctx.strokeRect(plat.x, plat.y, plat.w, 14);
         }
       }
 
-      // World VFX (dash after-images, slash arcs, hit sparks)
+      // MapleStory Loot Drops (Gold / XP / Heal)
+      for (const item of world.loot) {
+        ctx.save();
+        ctx.translate(item.x, item.y);
+        const col =
+          item.kind === "gold" ? "#fbbf24" : item.kind === "xp" ? "#38bdf8" : "#4ade80";
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(0, 0, item.kind === "gold" ? 8 : 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(-2, -2, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // World VFX
       world.fx.renderWorldVfx(ctx);
 
-      // Projectiles (BVN Bullets)
+      // Projectiles
       for (const b of world.bullets) {
         ctx.save();
         ctx.translate(b.x, b.y);
@@ -209,9 +248,11 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         ctx.restore();
       }
 
-      // Real Spine 2D skeletal fighters!
-      const animDt = world.fx.blackBack.active || world.fx.hitstopFrames > 0 ? 0 : dt * world.fx.slowScale;
+      // Real Spine 4.2 skeletal fighters
+      const animDt =
+        world.fx.blackBack.active || world.fx.hitstopFrames > 0 ? 0 : dt * world.fx.slowScale;
       for (const fighter of world.fighters) {
+        if (!fighter.isAlive && world.mode === "musou" && !fighter.isPlayer) continue;
         spineRenderer.renderFighter(
           ctx,
           fighter,
@@ -223,7 +264,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
       ctx.restore();
 
-      // 3. Screen-space BVN EffectBlackBackHandler ultimate cut-in overlay
+      // 3. Screen-space BVN Ultimate Cut-In
       world.fx.renderScreenOverlay(ctx, W, H);
     };
 
@@ -249,6 +290,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           bishaPressed: pressed.has("KeyI"),
           replacePressed: pressed.has("KeyO"),
           explodePressed: pressed.has("KeyH"),
+          assistPressed: pressed.has("KeyP"),
           defenseHeld: held.has("KeyS") || held.has("ArrowDown"),
         };
         pressed.clear();
@@ -272,15 +314,20 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
   return (
     <div className="relative w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950 shadow-2xl">
-      {/* Authentic BVN Top HUD */}
+      {/* Top HUD */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between gap-4 bg-gradient-to-b from-slate-950/90 via-slate-950/45 to-transparent px-4 pt-3 pb-5">
         {/* P1 HUD */}
-        <div className="w-[42%] space-y-1.5">
+        <div className="w-[41%] space-y-1.5">
           <div className="flex items-center justify-between text-xs font-bold">
             <span className="text-sky-300">
               P1 · {hud.p1.name}
+              {hud.mode === "musou" && (
+                <span className="ml-1.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                  Lv.{hud.level}
+                </span>
+              )}
               {hud.p1.isSteelBody && (
-                <span className="ml-2 rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] text-amber-300">
+                <span className="ml-1.5 rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] text-amber-300">
                   霸体
                 </span>
               )}
@@ -295,7 +342,6 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
               style={{ width: `${p1HpPct}%` }}
             />
           </div>
-          {/* BVN 3-Bar Qi (Chakra/Reiatsu) + Energy */}
           <div className="flex items-center gap-2">
             <div className="grid flex-1 grid-cols-3 gap-1">
               {[0, 1, 2].map((bar) => {
@@ -327,6 +373,9 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
             <span className="font-mono text-[10px] text-slate-400">
               {hud.p1.energyOverLoad ? "过载" : `体 ${Math.floor(hud.p1.energy)}`}
             </span>
+            <span className="font-mono text-[10px] text-emerald-300">
+              援 {Math.floor(hud.p1.fzqi)}%
+            </span>
           </div>
           {hud.p1.combo > 1 && (
             <div className="inline-block rounded-lg bg-amber-500/20 px-2.5 py-0.5 text-sm font-black text-amber-300 ring-1 ring-amber-400/50">
@@ -335,23 +384,31 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           )}
         </div>
 
-        {/* Center BVN VS Badge */}
-        <div className="flex flex-col items-center pt-1">
+        {/* Center Badge */}
+        <div className="flex flex-col items-center pt-1 text-center">
           <span className="rounded-full border border-amber-400/40 bg-slate-900/90 px-3 py-0.5 text-[11px] font-black tracking-widest text-amber-300">
-            BVN 3.7 KERNEL
+            {hud.mode === "musou" ? `WAVE ${hud.wave}/${hud.maxWaves}` : "BVN 3.7 DUEL"}
           </span>
-          <span className="mt-1 text-[10px] font-mono text-slate-400">
-            {assetsReady ? "SPINE 4.2 LIVE" : "LOADING SPINE..."}
+          <span className="mt-1 text-[10px] font-mono text-slate-300">
+            {hud.mode === "musou"
+              ? `🪙 ${hud.gold}G · SCORE ${hud.score}`
+              : assetsReady
+                ? "SPINE 4.2 LIVE"
+                : "LOADING..."}
           </span>
         </div>
 
-        {/* P2 / CPU HUD */}
-        <div className="w-[42%] space-y-1.5">
+        {/* Right HUD (Opponent / Musou Boss) */}
+        <div className="w-[41%] space-y-1.5">
           <div className="flex items-center justify-between text-xs font-bold">
             <span className="font-mono text-slate-300">
               {hud.p2.hp}/{hud.p2.hpMax}
             </span>
-            <span className="text-rose-300">CPU · {hud.p2.name}</span>
+            <span className="text-rose-300">
+              {hud.mode === "musou"
+                ? `${hud.p2.isBoss ? "BOSS · " : `剩余 ${hud.enemiesAlive} 敌 · `}${hud.p2.name}`
+                : `CPU · ${hud.p2.name}`}
+            </span>
           </div>
           <div className="h-3.5 overflow-hidden rounded-full border border-slate-700 bg-slate-900/90">
             <div
@@ -359,38 +416,41 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
               style={{ width: `${p2HpPct}%` }}
             />
           </div>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] font-bold text-amber-300">
-              气 {Math.floor(hud.p2.qi)}
-            </span>
-            <div className="grid flex-1 grid-cols-3 gap-1">
-              {[0, 1, 2].map((bar) => {
-                const fill = Math.max(0, Math.min(100, hud.p2.qi - bar * 100));
-                return (
-                  <div
-                    key={bar}
-                    className="h-2 overflow-hidden rounded bg-slate-900/90 ring-1 ring-slate-700/80"
-                  >
+          {hud.mode === "musou" ? (
+            <div className="flex items-center justify-end gap-2 text-[10px] font-mono text-sky-300">
+              <span>
+                EXP {hud.xp}/{hud.xpNext}
+              </span>
+              <div className="h-2 w-28 overflow-hidden rounded bg-slate-900/90 ring-1 ring-slate-700">
+                <div
+                  className="h-full bg-sky-400"
+                  style={{ width: `${Math.min(100, (hud.xp / hud.xpNext) * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[10px] font-bold text-amber-300">
+                气 {Math.floor(hud.p2.qi)}
+              </span>
+              <div className="grid flex-1 grid-cols-3 gap-1">
+                {[0, 1, 2].map((bar) => {
+                  const fill = Math.max(0, Math.min(100, hud.p2.qi - bar * 100));
+                  return (
                     <div
-                      className="h-full bg-gradient-to-r from-rose-500 to-amber-400"
-                      style={{ width: `${fill}%` }}
-                    />
-                  </div>
-                );
-              })}
+                      key={bar}
+                      className="h-2 overflow-hidden rounded bg-slate-900/90 ring-1 ring-slate-700/80"
+                    >
+                      <div
+                        className="h-full bg-gradient-to-r from-rose-500 to-amber-400"
+                        style={{ width: `${fill}%` }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] text-slate-400">
-              {hud.p2.energyOverLoad ? "过载" : `体 ${Math.floor(hud.p2.energy)}`}
-            </span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded bg-slate-900/90">
-              <div
-                className={`ml-auto h-full ${hud.p2.energyOverLoad ? "bg-rose-500" : "bg-rose-400"}`}
-                style={{ width: `${(hud.p2.energy / hud.p2.energyMax) * 100}%` }}
-              />
-            </div>
-          </div>
+          )}
         </div>
       </div>
 
@@ -406,11 +466,19 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
       {hud.winner && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/65 backdrop-blur-xs">
           <div className="rounded-2xl border border-amber-400/50 bg-slate-900/95 px-8 py-6 text-center shadow-2xl">
-            <p className="text-xs font-bold tracking-widest text-amber-400">K.O. FINISH</p>
+            <p className="text-xs font-bold tracking-widest text-amber-400">
+              {hud.mode === "musou" ? "ADVENTURE RESULT" : "K.O. FINISH"}
+            </p>
             <h3 className="mt-1 text-3xl font-black text-white">{hud.winner}</h3>
+            <p className="mt-2 text-xs text-slate-300">
+              最高连击 {hud.p1.maxCombo} HIT · 战绩已自动同步到 Rust 排行榜
+            </p>
             <button
               type="button"
-              onClick={() => worldRef.current.resetMatch(p1ArchetypeId, p2ArchetypeId)}
+              onClick={() => {
+                reportedRef.current = false;
+                worldRef.current.resetMatch(p1ArchetypeId, p2ArchetypeId, mode);
+              }}
               className="mt-4 rounded-xl bg-sky-500 px-5 py-2 text-sm font-bold text-slate-950 hover:bg-sky-400"
             >
               再来一局 (Rematch)
@@ -425,7 +493,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         </div>
       )}
 
-      {/* Interactive Quick-Action Bar (also testable with mouse / touch / automation) */}
+      {/* Quick Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/95 px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -440,14 +508,14 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
             onClick={() => triggerVirtualKey("KeyU")}
             className="rounded-lg bg-slate-800 px-2.5 py-1 font-bold text-cyan-300 hover:bg-slate-700"
           >
-            U 剑气/忍术
+            U 远程剑气
           </button>
           <button
             type="button"
             onClick={() => triggerVirtualKey("KeyL")}
             className="rounded-lg bg-slate-800 px-2.5 py-1 font-bold text-indigo-300 hover:bg-slate-700"
           >
-            L 瞬步残影
+            L 瞬步
           </button>
           <button
             type="button"
@@ -458,10 +526,17 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => triggerVirtualKey("KeyP")}
+            className="rounded-lg bg-emerald-700/80 px-2.5 py-1 font-bold text-emerald-100 hover:bg-emerald-600"
+          >
+            P 援助出击
+          </button>
+          <button
+            type="button"
             onClick={() => triggerVirtualKey("KeyI")}
             className="rounded-lg bg-rose-600/90 px-2.5 py-1 font-bold text-white hover:bg-rose-500"
           >
-            I 必杀特写 (100气)
+            I 必杀特写
           </button>
           <button
             type="button"
@@ -482,14 +557,17 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
                 : "bg-slate-800 text-slate-300 hover:bg-slate-700"
             }`}
           >
-            F1 判定框+骨骼 {debugBoxes ? "ON" : "OFF"}
+            F1 判定框 {debugBoxes ? "ON" : "OFF"}
           </button>
           <button
             type="button"
-            onClick={() => worldRef.current.resetMatch(p1ArchetypeId, p2ArchetypeId)}
+            onClick={() => {
+              reportedRef.current = false;
+              worldRef.current.resetMatch(p1ArchetypeId, p2ArchetypeId, mode);
+            }}
             className="rounded-lg bg-slate-800 px-2.5 py-1 font-bold text-slate-200 hover:bg-slate-700"
           >
-            重置对局
+            重置
           </button>
         </div>
       </div>

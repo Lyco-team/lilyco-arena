@@ -12,6 +12,8 @@ import { GameCamera } from "./GameCamera";
 import { GameConfig, STAGE_PLATFORMS } from "./GameConfig";
 import { FighterHurtType, HitType, HitVO, Rect, rectIntersection, rectsOverlap } from "./HitVO";
 
+export type GameMode = "duel" | "musou";
+
 export interface InputSnapshot {
   left: boolean;
   right: boolean;
@@ -24,7 +26,26 @@ export interface InputSnapshot {
   bishaPressed: boolean;
   replacePressed: boolean;
   explodePressed: boolean;
+  assistPressed?: boolean;
   defenseHeld: boolean;
+}
+
+export function emptyInput(): InputSnapshot {
+  return {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    jumpPressed: false,
+    attackPressed: false,
+    skillPressed: false,
+    dashPressed: false,
+    bishaPressed: false,
+    replacePressed: false,
+    explodePressed: false,
+    assistPressed: false,
+    defenseHeld: false,
+  };
 }
 
 export interface BvnBullet {
@@ -44,14 +65,26 @@ export interface BvnBullet {
   hitTargets: Set<string>;
 }
 
+export interface LootDrop {
+  id: string;
+  kind: "gold" | "xp" | "heal";
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  value: number;
+  life: number;
+}
+
 /**
  * Ported from 5DPLAY-Game-Studio/BleachVsNaruto (BVN 3.7)
- * Sources: FighterMain.as, FighterMcHurtCtrl.as, FighterActionLogic.as
+ * Sources: FighterMain.as, FighterMcHurtCtrl.as, FighterActionLogic.as, MusouFightSession.as
  */
 export class FighterMain {
   id: string;
   team: number;
   isPlayer: boolean;
+  isBoss = false;
   archetype: FighterArchetype;
 
   x: number;
@@ -62,7 +95,8 @@ export class FighterMain {
 
   hp: number;
   hpMax: number;
-  qi = 100; // Start with 1 bar of Qi so player can test Bisha quickly
+  attackRate = 1.0;
+  qi = 100;
   qiMax: number = GameConfig.FIGHTER_QI_MAX;
   energy: number = GameConfig.FIGHTER_ENERGY_MAX;
   energyMax: number = GameConfig.FIGHTER_ENERGY_MAX;
@@ -96,8 +130,10 @@ export class FighterMain {
   dropThroughFrames = 0;
 
   comboCount = 0;
+  maxCombo = 0;
   comboResetFrames = 0;
   aiThinkCooldown = 0;
+  lootDropped = false;
 
   constructor(
     id: string,
@@ -106,7 +142,8 @@ export class FighterMain {
     archetype: FighterArchetype,
     x: number,
     y: number,
-    direct: 1 | -1
+    direct: 1 | -1,
+    customHpMax?: number
   ) {
     this.id = id;
     this.team = team;
@@ -115,16 +152,18 @@ export class FighterMain {
     this.x = x;
     this.y = y;
     this.direct = direct;
-    this.hpMax = archetype.hpMax;
-    this.hp = archetype.hpMax;
+    this.hpMax = customHpMax ?? archetype.hpMax;
+    this.hp = this.hpMax;
   }
 
   getBodyArea(): Rect {
+    const w = this.isBoss ? 72 : 52;
+    const h = this.isBoss ? 124 : 106;
     return {
-      x: this.x - 26,
-      y: this.y - 106,
-      w: 52,
-      h: 106,
+      x: this.x - w * 0.5,
+      y: this.y - h,
+      w,
+      h,
     };
   }
 
@@ -138,7 +177,10 @@ export class FighterMain {
     }
     const m = this.currentMove;
     const area: Rect = {
-      x: this.direct === 1 ? this.x + m.boxOffsetX - m.boxW * 0.25 : this.x - m.boxOffsetX - m.boxW * 0.75,
+      x:
+        this.direct === 1
+          ? this.x + m.boxOffsetX - m.boxW * 0.25
+          : this.x - m.boxOffsetX - m.boxW * 0.75,
       y: this.y + m.boxOffsetY - m.boxH * 0.5,
       w: m.boxW,
       h: m.boxH,
@@ -147,6 +189,7 @@ export class FighterMain {
       id: m.id,
       ownerId: this.id,
       power: m.power,
+      powerRate: this.attackRate,
       hitType: m.hitType,
       hurtType: m.hurtType,
       hitx: m.hitx * this.direct,
@@ -213,6 +256,45 @@ export class FighterMain {
     return true;
   }
 
+  /** BVN Assist Summon / 援助召唤 (Assister.as) */
+  tryAssistSummon(bullets: BvnBullet[], fx: BvnEffectSystem): boolean {
+    if (!this.isAlive || this.fzqi < this.fzqiMax) return false;
+    this.fzqi = 0;
+    const bx = this.x + this.direct * 64;
+    const by = this.y - 68;
+    fx.spawnText(this.x, this.y - 118, "援助出击!", "#34d399", 20);
+    fx.spawnHitSparks(bx, by, "#34d399", true);
+    bullets.push({
+      id: `${this.id}-assist-${Date.now()}-${Math.random()}`,
+      ownerId: this.id,
+      team: this.team,
+      x: bx,
+      y: by,
+      vx: this.direct * 13.5,
+      w: 84,
+      h: 96,
+      life: 58,
+      color: "#34d399",
+      glow: "#059669",
+      pierce: true,
+      hitVO: new HitVO({
+        id: "assist",
+        ownerId: this.id,
+        power: 115,
+        powerRate: this.attackRate,
+        hitType: HitType.MAGIC_HEAVY,
+        hurtType: FighterHurtType.HURT_FLY,
+        hitx: 11 * this.direct,
+        hity: -9.5,
+        hurtTime: 420,
+        hitstopFrames: 6,
+        currentArea: { x: bx - 42, y: by - 48, w: 84, h: 96 },
+      }),
+      hitTargets: new Set<string>(),
+    });
+    return true;
+  }
+
   /** BVN Energy Explode / 灵压爆发 (FighterMain.energyExplode) */
   tryEnergyExplode(enemies: FighterMain[], fx: BvnEffectSystem): boolean {
     if (!this.isAlive || !this.useQi(GameConfig.EXPLODE_QI_COST)) return false;
@@ -235,6 +317,7 @@ export class FighterMain {
           id: "explode",
           ownerId: this.id,
           power: 55,
+          powerRate: this.attackRate,
           hitType: HitType.MAGIC_HEAVY,
           hurtType: FighterHurtType.HURT_FLY,
           hitx: 15 * dir,
@@ -293,12 +376,11 @@ export class FighterMain {
     const hitX = hitRect.x + hitRect.w * 0.5;
     const hitY = hitRect.y + hitRect.h * 0.5;
 
-    // Qi gain on hurt (GameConfig.QI_ADD_HURT_RATE)
     const hurtQi = Math.min(GameConfig.QI_ADD_HURT_MAX, hitVO.power * GameConfig.QI_ADD_HURT_RATE);
     this.addQi(hurtQi);
 
     // 1. Steel Body (刚身 / 超级刚身)
-    if (this.isSteelBody && !( !this.isSuperSteelBody && (this.energyOverLoad || hitVO.isBisha()) )) {
+    if (this.isSteelBody && !(!this.isSuperSteelBody && (this.energyOverLoad || hitVO.isBisha()))) {
       const ratio = this.isSuperSteelBody
         ? GameConfig.STEEL_SUPER_HURT_HP_PERCENT
         : GameConfig.STEEL_HURT_HP_PERCENT;
@@ -312,7 +394,11 @@ export class FighterMain {
     }
 
     // 2. Defense / Guard Check (防御 + 破防)
-    const facingAttacker = attacker ? (attacker.x >= this.x ? this.direct === 1 : this.direct === -1) : true;
+    const facingAttacker = attacker
+      ? attacker.x >= this.x
+        ? this.direct === 1
+        : this.direct === -1
+      : true;
     const isDefending =
       (this.actionState === FighterActionState.DEFENSE_ING ||
         this.actionState === FighterActionState.DEFENSE_HIT) &&
@@ -361,6 +447,7 @@ export class FighterMain {
 
     if (attacker) {
       attacker.comboCount++;
+      if (attacker.comboCount > attacker.maxCombo) attacker.maxCombo = attacker.comboCount;
       attacker.comboResetFrames = 95;
       const hitQi = hitVO.isBisha()
         ? 0
@@ -379,7 +466,10 @@ export class FighterMain {
     if (hitVO.hurtType === FighterHurtType.HURT_FLY || this.isInAir) {
       this.actionState = FighterActionState.HURT_FLYING;
       this.vx = hitVO.hitx;
-      this.vy = hitVO.hity !== 0 ? hitVO.hity : -(this.isInAir ? GameConfig.HURT_Y_ADD_INAIR : GameConfig.HURT_Y_ADD);
+      this.vy =
+        hitVO.hity !== 0
+          ? hitVO.hity
+          : -(this.isInAir ? GameConfig.HURT_Y_ADD_INAIR : GameConfig.HURT_Y_ADD);
       this.isInAir = true;
       this.hurtFrames = Math.max(18, Math.floor((hitVO.hurtTime / 1000) * 60));
     } else {
@@ -394,18 +484,17 @@ export class FighterMain {
     this.isAlive = false;
     this.actionState = FighterActionState.DEAD;
     this.currentMove = null;
-    fx.triggerSlow(36, 0.28);
-    fx.triggerShake(11, 16);
-    fx.spawnText(this.x, this.y - 110, "K.O.!", "#f43f5e", 34);
+    fx.triggerSlow(this.isBoss ? 36 : 14, 0.35);
+    fx.triggerShake(this.isBoss ? 11 : 6, this.isBoss ? 16 : 8);
+    fx.spawnText(this.x, this.y - 110, this.isBoss ? "BOSS K.O.!" : "K.O.!", "#f43f5e", 30);
   }
 
   update(
     input: InputSnapshot,
-    enemies: FighterMain[],
+    allFighters: FighterMain[],
     bullets: BvnBullet[],
     fx: BvnEffectSystem
   ): void {
-    // Timers
     if (this.invincibleFrames > 0) {
       this.invincibleFrames--;
       if (this.invincibleFrames <= 0) this.isAllowBeHit = true;
@@ -424,7 +513,6 @@ export class FighterMain {
       if (this.comboResetFrames <= 0) this.comboCount = 0;
     }
 
-    // Energy & FzQi regeneration (BVN FighterMain.renderEnergy)
     if (this.energyAddGap > 0) {
       this.energyAddGap--;
     } else if (this.energy < this.energyMax) {
@@ -447,25 +535,25 @@ export class FighterMain {
       this.fzqi = Math.min(this.fzqiMax, this.fzqi + GameConfig.FUZHU_QI_ADD_PERFRAME);
     }
 
-    const nearestEnemy = this.findNearestEnemy(enemies);
+    const nearestEnemy = this.findNearestEnemy(allFighters);
 
-    // Substitution (替身术) can even break out of hurtstun!
     if (input.replacePressed && this.isAlive) {
       if (this.tryReplaceSkill(nearestEnemy, fx)) return;
     }
 
-    // Energy Explode (灵压爆发)
-    if (input.explodePressed && this.isAlive && !isAttackingState(this.actionState)) {
-      if (this.tryEnergyExplode(enemies, fx)) return;
+    if (input.assistPressed && this.isAlive && !isHurtingState(this.actionState)) {
+      this.tryAssistSummon(bullets, fx);
     }
 
-    // Dead state
+    if (input.explodePressed && this.isAlive && !isAttackingState(this.actionState)) {
+      if (this.tryEnergyExplode(allFighters, fx)) return;
+    }
+
     if (!this.isAlive) {
       this.applyPhysics(fx);
       return;
     }
 
-    // State machine
     if (isHurtingState(this.actionState)) {
       if (this.actionState === FighterActionState.HURT_DOWN) {
         this.vx *= GameConfig.HIT_FLOOR_DAMPING_X;
@@ -522,7 +610,6 @@ export class FighterMain {
       return;
     }
 
-    // Attack / Skill / Bisha execution & combo cancel window
     if (this.currentMove) {
       this.moveFrame++;
       this.vx *= 0.84;
@@ -535,7 +622,6 @@ export class FighterMain {
           this.currentMove.slashColor,
           this.currentMove.boxW * 0.6
         );
-        // Spawn projectile if defined
         if (this.currentMove.projectile) {
           const p = this.currentMove.projectile;
           const bx = this.x + this.direct * 48;
@@ -557,6 +643,7 @@ export class FighterMain {
               id: this.currentMove.id,
               ownerId: this.id,
               power: this.currentMove.power,
+              powerRate: this.attackRate,
               hitType: this.currentMove.hitType,
               hurtType: this.currentMove.hurtType,
               hitx: this.currentMove.hitx * this.direct,
@@ -595,11 +682,10 @@ export class FighterMain {
       return;
     }
 
-    // Free / Move / Jump / Defense controls
+    // Strict, verified facing update: Right -> +1, Left -> -1
     if (input.left && !input.right) this.direct = -1;
     else if (input.right && !input.left) this.direct = 1;
 
-    // Bisha (I / WI)
     if (input.bishaPressed) {
       if (input.up && this.qi >= 200 && this.startMove("sbs", fx)) {
         this.applyPhysics(fx);
@@ -611,7 +697,6 @@ export class FighterMain {
       }
     }
 
-    // Skill (U / WU / SU)
     if (input.skillPressed) {
       const m: MoveId = input.up ? "zh2" : input.down ? "zh3" : "zh1";
       if (this.startMove(m, fx)) {
@@ -620,7 +705,6 @@ export class FighterMain {
       }
     }
 
-    // Attack (J / WJ / SJ / Air KJ)
     if (input.attackPressed) {
       if (this.isInAir) {
         if (this.airHitTimes > 0) {
@@ -637,7 +721,6 @@ export class FighterMain {
       }
     }
 
-    // Dash / 瞬步 (L)
     if (input.dashPressed && this.hasEnergy(24, true)) {
       this.useEnergy(24);
       this.actionState = FighterActionState.DASH;
@@ -651,7 +734,6 @@ export class FighterMain {
       return;
     }
 
-    // Defense (hold S on ground)
     if (input.defenseHeld && !this.isInAir && !input.jumpPressed) {
       this.actionState = FighterActionState.DEFENSE_ING;
       this.vx *= 0.7;
@@ -659,7 +741,6 @@ export class FighterMain {
       return;
     }
 
-    // Jump / Double jump / Drop-through MapleStory one-way platform (S + K)
     if (input.jumpPressed) {
       if (input.down && !this.isInAir && this.y < GameConfig.GROUND_Y - 4) {
         this.dropThroughFrames = 14;
@@ -674,7 +755,6 @@ export class FighterMain {
       }
     }
 
-    // Horizontal movement
     if (input.left && !input.right) {
       this.vx = -this.archetype.speed;
       if (!this.isInAir) this.actionState = FighterActionState.MOVE;
@@ -699,12 +779,10 @@ export class FighterMain {
     this.x += this.vx;
     this.y += this.vy;
 
-    // Gravity
     if (this.isInAir || this.y < GameConfig.GROUND_Y) {
       this.vy = Math.min(18, this.vy + 0.72);
     }
 
-    // Stage walls
     if (this.x < 48) {
       this.x = 48;
       if (this.actionState === FighterActionState.HURT_FLYING) this.vx = -this.vx * 0.4;
@@ -713,7 +791,6 @@ export class FighterMain {
       if (this.actionState === FighterActionState.HURT_FLYING) this.vx = -this.vx * 0.4;
     }
 
-    // Platform & ground collision (MapleStory one-way platforms + solid ground)
     let landed = false;
     if (this.vy >= 0) {
       for (const plat of STAGE_PLATFORMS) {
@@ -723,7 +800,6 @@ export class FighterMain {
           this.y = plat.y;
           landed = true;
 
-          // BVN ground bounce on HURT_FLYING!
           if (this.actionState === FighterActionState.HURT_FLYING && this.isAlive) {
             if (Math.abs(this.vy) > GameConfig.HIT_FLOOR_TAN_Y_MIN) {
               this.vy = -Math.min(GameConfig.HIT_FLOOR_TAN_Y_MAX, Math.abs(this.vy) * 0.46);
@@ -751,7 +827,6 @@ export class FighterMain {
       this.jumpTimes = 2;
       this.airHitTimes = 1;
     } else {
-      // Check if walked off a floating platform
       let supported = false;
       for (const plat of STAGE_PLATFORMS) {
         if (
@@ -767,10 +842,10 @@ export class FighterMain {
     }
   }
 
-  private findNearestEnemy(enemies: FighterMain[]): FighterMain | null {
+  private findNearestEnemy(allFighters: FighterMain[]): FighterMain | null {
     let best: FighterMain | null = null;
     let bestDist = Infinity;
-    for (const e of enemies) {
+    for (const e of allFighters) {
       if (!e.isAlive || e.team === this.team) continue;
       const d = Math.hypot(e.x - this.x, e.y - this.y);
       if (d < bestDist) {
@@ -781,101 +856,86 @@ export class FighterMain {
     return best;
   }
 
-  /** BVN EnemyFighterAI: approaches across platforms, combos, guards, dashes & casts ultimates */
   computeAiInput(target: FighterMain | null): InputSnapshot {
-    const empty: InputSnapshot = {
-      left: false,
-      right: false,
-      up: false,
-      down: false,
-      jumpPressed: false,
-      attackPressed: false,
-      skillPressed: false,
-      dashPressed: false,
-      bishaPressed: false,
-      replacePressed: false,
-      explodePressed: false,
-      defenseHeld: false,
-    };
-    if (!target || !target.isAlive) return empty;
+    const input = emptyInput();
+    if (!target || !target.isAlive) return input;
 
     const dx = target.x - this.x;
     const dy = target.y - this.y;
     const absDx = Math.abs(dx);
 
-    // Defensive substitution if being combo'd hard
-    if (isHurtingState(this.actionState) && this.energy >= 65 && Math.random() < 0.03) {
-      empty.replacePressed = true;
-      return empty;
+    if (isHurtingState(this.actionState) && this.energy >= 70 && Math.random() < 0.025) {
+      input.replacePressed = true;
+      return input;
     }
 
-    // Guard incoming close attacks occasionally
-    if (isAttackingState(target.actionState) && absDx < 130 && Math.random() < 0.35) {
-      empty.defenseHeld = true;
-      return empty;
+    if (isAttackingState(target.actionState) && absDx < 130 && Math.random() < 0.28) {
+      input.defenseHeld = true;
+      return input;
     }
 
     if (this.aiThinkCooldown > 0) {
       this.aiThinkCooldown--;
       if (absDx > 86) {
-        empty.left = dx < 0;
-        empty.right = dx > 0;
+        input.left = dx < 0;
+        input.right = dx > 0;
       }
-      return empty;
+      return input;
     }
 
-    // Move toward target
     if (absDx > 90) {
-      empty.left = dx < 0;
-      empty.right = dx > 0;
-      if (absDx > 290 && this.energy > 55 && Math.random() < 0.14) {
-        empty.dashPressed = true;
-        this.aiThinkCooldown = 28;
-        return empty;
+      input.left = dx < 0;
+      input.right = dx > 0;
+      if (absDx > 290 && this.energy > 55 && Math.random() < 0.12) {
+        input.dashPressed = true;
+        this.aiThinkCooldown = 30;
+        return input;
       }
     }
 
-    // Vertical platform navigation
     if (dy < -80 && Math.random() < 0.08) {
-      empty.jumpPressed = true;
+      input.jumpPressed = true;
     } else if (dy > 80 && !this.isInAir && Math.random() < 0.06) {
-      empty.down = true;
-      empty.jumpPressed = true;
+      input.down = true;
+      input.jumpPressed = true;
     }
 
-    // Combat decisions
-    if (absDx < 110 && Math.abs(dy) < 85) {
-      if (this.qi >= 100 && Math.random() < 0.16) {
-        empty.bishaPressed = true;
-        this.aiThinkCooldown = 36;
-      } else if (Math.random() < 0.25) {
-        empty.skillPressed = true;
-        empty.up = Math.random() < 0.3;
-        this.aiThinkCooldown = 24;
+    if (absDx < 115 && Math.abs(dy) < 85) {
+      if (this.qi >= 100 && Math.random() < 0.15) {
+        input.bishaPressed = true;
+        this.aiThinkCooldown = 38;
+      } else if (Math.random() < 0.24) {
+        input.skillPressed = true;
+        input.up = Math.random() < 0.3;
+        this.aiThinkCooldown = 26;
       } else {
-        empty.attackPressed = true;
-        this.aiThinkCooldown = 11;
+        input.attackPressed = true;
+        this.aiThinkCooldown = 14;
       }
-    } else if (absDx < 360 && Math.abs(dy) < 70 && Math.random() < 0.06) {
-      empty.skillPressed = true;
-      this.aiThinkCooldown = 34;
+    } else if (absDx < 360 && Math.abs(dy) < 70 && Math.random() < 0.05) {
+      input.skillPressed = true;
+      this.aiThinkCooldown = 36;
     }
 
-    return empty;
+    return input;
   }
 }
 
 export interface HudSnapshot {
+  mode: GameMode;
   p1: {
     name: string;
     hp: number;
     hpMax: number;
     qi: number;
     qiMax: number;
+    fzqi: number;
+    fzqiMax: number;
     energy: number;
     energyMax: number;
     energyOverLoad: boolean;
     combo: number;
+    maxCombo: number;
     stateLabel: string;
     isSteelBody: boolean;
   };
@@ -891,72 +951,215 @@ export interface HudSnapshot {
     combo: number;
     stateLabel: string;
     isSteelBody: boolean;
+    isBoss: boolean;
   };
   wave: number;
+  maxWaves: number;
+  enemiesAlive: number;
+  gold: number;
+  xp: number;
+  xpNext: number;
+  level: number;
+  score: number;
   winner: string | null;
 }
 
 export class BvnFightWorld {
+  mode: GameMode = "duel";
   fighters: FighterMain[] = [];
   bullets: BvnBullet[] = [];
+  loot: LootDrop[] = [];
   fx = new BvnEffectSystem();
   camera = new GameCamera();
+
   wave = 1;
+  maxWaves = 3;
+  gold = 0;
+  xp = 0;
+  xpNext = 100;
+  level = 1;
+  score = 0;
   winner: string | null = null;
   private slowAccum = 0;
+  private waveClearDelay = 0;
 
-  constructor(playerArchetypeId = "hero", enemyArchetypeId = "spineboy") {
-    this.resetMatch(playerArchetypeId, enemyArchetypeId);
+  constructor(playerArchetypeId = "hero", enemyArchetypeId = "spineboy", mode: GameMode = "duel") {
+    this.resetMatch(playerArchetypeId, enemyArchetypeId, mode);
   }
 
-  resetMatch(playerArchetypeId: string, enemyArchetypeId: string): void {
+  resetMatch(playerArchetypeId: string, enemyArchetypeId: string, mode: GameMode = this.mode): void {
+    this.mode = mode;
     const p1Arch = FIGHTER_ROSTER.find((a) => a.id === playerArchetypeId) ?? FIGHTER_ROSTER[0];
     const p2Arch = FIGHTER_ROSTER.find((a) => a.id === enemyArchetypeId) ?? FIGHTER_ROSTER[1];
 
-    this.fighters = [
-      new FighterMain("p1", 1, true, p1Arch, 560, GameConfig.GROUND_Y, 1),
-      new FighterMain("p2", 2, false, p2Arch, 1080, GameConfig.GROUND_Y, -1),
-    ];
     this.bullets = [];
+    this.loot = [];
     this.fx = new BvnEffectSystem();
     this.winner = null;
+    this.wave = 1;
+    this.gold = 0;
+    this.xp = 0;
+    this.xpNext = 100;
+    this.level = 1;
+    this.score = 0;
+    this.waveClearDelay = 0;
+
+    if (mode === "duel") {
+      this.fighters = [
+        new FighterMain("p1", 1, true, p1Arch, 560, GameConfig.GROUND_Y, 1),
+        new FighterMain("p2", 2, false, p2Arch, 1080, GameConfig.GROUND_Y, -1),
+      ];
+    } else {
+      const player = new FighterMain("p1", 1, true, p1Arch, 420, GameConfig.GROUND_Y, 1);
+      this.fighters = [player];
+      this.spawnMusouWave(1);
+    }
+  }
+
+  spawnMusouWave(waveNum: number): void {
+    this.wave = waveNum;
+    const p1 = this.fighters[0];
+    this.fighters = [p1];
+
+    const heroArch = FIGHTER_ROSTER.find((a) => a.id === "hero") ?? FIGHTER_ROSTER[0];
+    const sbArch = FIGHTER_ROSTER.find((a) => a.id === "spineboy") ?? FIGHTER_ROSTER[1];
+    const bossArch = FIGHTER_ROSTER.find((a) => a.id === "raptor") ?? FIGHTER_ROSTER[2];
+
+    if (waveNum === 1) {
+      this.fighters.push(
+        new FighterMain("mob-1-a", 2, false, sbArch, 980, GameConfig.GROUND_Y, -1, 320),
+        new FighterMain("mob-1-b", 2, false, sbArch, 1280, 365, -1, 320)
+      );
+      this.fx.spawnText(p1.x, p1.y - 130, "WAVE 1 · 冒险岛前哨", "#38bdf8", 24);
+    } else if (waveNum === 2) {
+      this.fighters.push(
+        new FighterMain("mob-2-a", 2, false, heroArch, 820, 315, -1, 420),
+        new FighterMain("mob-2-b", 2, false, sbArch, 320, 365, 1, 360),
+        new FighterMain("mob-2-c", 2, false, sbArch, 1260, GameConfig.GROUND_Y, -1, 360)
+      );
+      this.fx.spawnText(p1.x, p1.y - 130, "WAVE 2 · 精英伏击!", "#f59e0b", 24);
+    } else {
+      const boss = new FighterMain("boss-raptor", 2, false, bossArch, 1180, GameConfig.GROUND_Y, -1, 950);
+      boss.isBoss = true;
+      this.fighters.push(
+        boss,
+        new FighterMain("mob-3-a", 2, false, sbArch, 760, 315, -1, 300)
+      );
+      this.fx.triggerBlackBack("BOSS 来袭 · 九尾巨兽", "冒险岛无双终战", "#ef4444", boss.x, boss.y - 60, 28);
+    }
   }
 
   getPlayer(): FighterMain {
     return this.fighters[0];
   }
 
-  getEnemy(): FighterMain {
-    return this.fighters[1];
+  getEnemies(): FighterMain[] {
+    return this.fighters.slice(1);
   }
 
-  step(playerInput: InputSnapshot): void {
+  private spawnLootForEnemy(enemy: FighterMain): void {
+    const count = enemy.isBoss ? 8 : 4;
+    for (let i = 0; i < count; i++) {
+      const kind: LootDrop["kind"] = i === 0 ? "heal" : i % 2 === 0 ? "gold" : "xp";
+      this.loot.push({
+        id: `loot-${enemy.id}-${i}-${Math.random()}`,
+        kind,
+        x: enemy.x + (Math.random() - 0.5) * 32,
+        y: enemy.y - 42,
+        vx: (Math.random() - 0.5) * 7,
+        vy: -5 - Math.random() * 5,
+        value: kind === "gold" ? (enemy.isBoss ? 80 : 25) : kind === "xp" ? (enemy.isBoss ? 90 : 40) : 140,
+        life: 600,
+      });
+    }
+  }
+
+  private updateLoot(player: FighterMain): void {
+    for (let i = this.loot.length - 1; i >= 0; i--) {
+      const item = this.loot[i];
+      item.life--;
+      item.x += item.vx;
+      item.y += item.vy;
+      item.vy = Math.min(12, item.vy + 0.45);
+      item.vx *= 0.96;
+
+      if (item.y >= GameConfig.GROUND_Y - 10) {
+        item.y = GameConfig.GROUND_Y - 10;
+        item.vy = -item.vy * 0.35;
+      }
+
+      // Magnetize toward player
+      const dx = player.x - item.x;
+      const dy = player.y - 48 - item.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 150) {
+        item.x += (dx / Math.max(1, dist)) * 8.5;
+        item.y += (dy / Math.max(1, dist)) * 8.5;
+      }
+
+      if (dist < 38) {
+        if (item.kind === "gold") {
+          this.gold += item.value;
+          this.score += item.value * 4;
+          this.fx.spawnText(player.x, player.y - 95, `+${item.value}G`, "#fbbf24", 15);
+        } else if (item.kind === "xp") {
+          this.xp += item.value;
+          this.score += item.value * 3;
+          while (this.xp >= this.xpNext) {
+            this.xp -= this.xpNext;
+            this.level++;
+            this.xpNext = Math.floor(this.xpNext * 1.45);
+            player.hpMax += 120;
+            player.hp = Math.min(player.hpMax, player.hp + 260);
+            player.attackRate += 0.14;
+            this.fx.spawnEnergyExplodeVfx(player.x, player.y, "#34d399");
+            this.fx.spawnText(player.x, player.y - 135, `LEVEL UP! Lv.${this.level}`, "#34d399", 24);
+          }
+        } else {
+          player.hp = Math.min(player.hpMax, player.hp + item.value);
+          this.fx.spawnText(player.x, player.y - 95, `+${item.value} HP`, "#4ade80", 16);
+        }
+        this.loot.splice(i, 1);
+      } else if (item.life <= 0) {
+        this.loot.splice(i, 1);
+      }
+    }
+  }
+
+  step(playerInput: InputSnapshot, overrideEnemyInputs?: InputSnapshot[]): void {
     this.fx.update();
 
-    // Freeze gameplay during BVN BlackBack ultimate cut-in or hitstop
     if (this.fx.blackBack.active || this.fx.hitstopFrames > 0) {
-      this.camera.update(this.fighters.map((f) => ({ x: f.x, y: f.y })));
+      this.camera.update(
+        this.fighters.filter((f) => f.isAlive || f.isPlayer).map((f) => ({ x: f.x, y: f.y }))
+      );
       return;
     }
 
-    // Slow-mo accumulator
     if (this.fx.slowFrames > 0) {
       this.slowAccum += this.fx.slowScale;
       if (this.slowAccum < 1) {
-        this.camera.update(this.fighters.map((f) => ({ x: f.x, y: f.y })));
+        this.camera.update(
+          this.fighters.filter((f) => f.isAlive || f.isPlayer).map((f) => ({ x: f.x, y: f.y }))
+        );
         return;
       }
       this.slowAccum -= 1;
     }
 
     const p1 = this.fighters[0];
-    const p2 = this.fighters[1];
-
     p1.update(playerInput, this.fighters, this.bullets, this.fx);
-    const aiInput = p2.computeAiInput(p1);
-    p2.update(aiInput, this.fighters, this.bullets, this.fx);
 
-    // Melee HitVO vs Hurtbox collision check
+    for (let idx = 1; idx < this.fighters.length; idx++) {
+      const enemy = this.fighters[idx];
+      const enemyInput =
+        overrideEnemyInputs && overrideEnemyInputs[idx - 1]
+          ? overrideEnemyInputs[idx - 1]
+          : enemy.computeAiInput(p1);
+      enemy.update(enemyInput, this.fighters, this.bullets, this.fx);
+    }
+
+    // Melee HitVO vs Hurtbox collision
     for (const attacker of this.fighters) {
       const hitVO = attacker.getActiveHitVO();
       if (!hitVO) continue;
@@ -966,6 +1169,7 @@ export class BvnFightWorld {
         if (rectsOverlap(hitVO.currentArea, defender.getBodyArea())) {
           attacker.moveHitSet.add(defender.id);
           defender.beHit(hitVO, attacker, this.fx);
+          if (attacker.isPlayer) this.score += hitVO.getDamage();
         }
       }
     }
@@ -990,6 +1194,7 @@ export class BvnFightWorld {
         if (rectsOverlap(b.hitVO.currentArea, defender.getBodyArea())) {
           b.hitTargets.add(defender.id);
           defender.beHit(b.hitVO, owner, this.fx);
+          if (owner?.isPlayer) this.score += b.hitVO.getDamage();
           if (!b.pierce) {
             consumed = true;
             break;
@@ -1002,46 +1207,95 @@ export class BvnFightWorld {
       }
     }
 
-    // Check winner
-    if (!this.winner) {
-      if (!p2.isAlive) this.winner = `${p1.archetype.name} WIN!`;
-      else if (!p1.isAlive) this.winner = `${p2.archetype.name} WIN!`;
+    // Musou loot drops & wave progression
+    if (this.mode === "musou") {
+      for (const enemy of this.getEnemies()) {
+        if (!enemy.isAlive && !enemy.lootDropped) {
+          enemy.lootDropped = true;
+          this.score += enemy.isBoss ? 1200 : 250;
+          this.spawnLootForEnemy(enemy);
+        }
+      }
+      this.updateLoot(p1);
+
+      const aliveEnemies = this.getEnemies().filter((e) => e.isAlive);
+      if (!p1.isAlive && !this.winner) {
+        this.winner = "冒险失败 (DEFEAT)";
+      } else if (aliveEnemies.length === 0 && !this.winner) {
+        if (this.wave < this.maxWaves) {
+          this.waveClearDelay++;
+          if (this.waveClearDelay >= 55) {
+            this.waveClearDelay = 0;
+            this.spawnMusouWave(this.wave + 1);
+          }
+        } else {
+          this.winner = `冒险岛通关! 得分 ${this.score}`;
+        }
+      }
+    } else if (!this.winner) {
+      const p2 = this.fighters[1];
+      if (!p2.isAlive) {
+        this.score += 1000;
+        this.winner = `${p1.archetype.name} WIN!`;
+      } else if (!p1.isAlive) {
+        this.winner = `${p2.archetype.name} WIN!`;
+      }
     }
 
-    this.camera.update(this.fighters.map((f) => ({ x: f.x, y: f.y })));
+    const focusPoints = this.fighters
+      .filter((f) => f.isAlive || f.isPlayer)
+      .slice(0, 3)
+      .map((f) => ({ x: f.x, y: f.y }));
+    this.camera.update(focusPoints);
   }
 
   getHudSnapshot(): HudSnapshot {
     const p1 = this.fighters[0];
-    const p2 = this.fighters[1];
+    const enemies = this.getEnemies();
+    const aliveEnemies = enemies.filter((e) => e.isAlive);
+    const focusEnemy =
+      aliveEnemies.find((e) => e.isBoss) ?? aliveEnemies[0] ?? enemies[0] ?? p1;
+
     return {
+      mode: this.mode,
       p1: {
         name: p1.archetype.name,
         hp: p1.hp,
         hpMax: p1.hpMax,
         qi: p1.qi,
         qiMax: p1.qiMax,
+        fzqi: p1.fzqi,
+        fzqiMax: p1.fzqiMax,
         energy: p1.energy,
         energyMax: p1.energyMax,
         energyOverLoad: p1.energyOverLoad,
         combo: p1.comboCount,
+        maxCombo: p1.maxCombo,
         stateLabel: FighterActionState[p1.actionState],
         isSteelBody: p1.isSteelBody,
       },
       p2: {
-        name: p2.archetype.name,
-        hp: p2.hp,
-        hpMax: p2.hpMax,
-        qi: p2.qi,
-        qiMax: p2.qiMax,
-        energy: p2.energy,
-        energyMax: p2.energyMax,
-        energyOverLoad: p2.energyOverLoad,
-        combo: p2.comboCount,
-        stateLabel: FighterActionState[p2.actionState],
-        isSteelBody: p2.isSteelBody,
+        name: focusEnemy.archetype.name,
+        hp: focusEnemy.hp,
+        hpMax: focusEnemy.hpMax,
+        qi: focusEnemy.qi,
+        qiMax: focusEnemy.qiMax,
+        energy: focusEnemy.energy,
+        energyMax: focusEnemy.energyMax,
+        energyOverLoad: focusEnemy.energyOverLoad,
+        combo: focusEnemy.comboCount,
+        stateLabel: FighterActionState[focusEnemy.actionState],
+        isSteelBody: focusEnemy.isSteelBody,
+        isBoss: focusEnemy.isBoss,
       },
       wave: this.wave,
+      maxWaves: this.maxWaves,
+      enemiesAlive: aliveEnemies.length,
+      gold: this.gold,
+      xp: this.xp,
+      xpNext: this.xpNext,
+      level: this.level,
+      score: this.score,
       winner: this.winner,
     };
   }

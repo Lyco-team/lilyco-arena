@@ -64,17 +64,14 @@ flowchart LR
   Client <--> Backend
 ```
 
-### 需要你最终拍板的 2 个关键技术决策
-1. **客户端主引擎选型**：
-   - **路线 1：纯 Web TypeScript（Canvas/WebGL + `@esotericsoftware/spine-canvas` / PixiJS）**
-     - 优点：打开 `lilyco42.top` 秒开（包体 < 2MB，无 40MB Godot WASM 首屏等待），最适合网页引流 + 接入 `@lyco-team/lilyco-ui` 做高级感大厅/商店 UI，移动端/PC 浏览器通吃。
-     - 缺点：需要我们自己写好确定性物理、碰撞和粒子特效，并配套单元测试防回归（不能再出现朝向/远程没伤害这种低级 bug）。
-   - **路线 2：Godot 4 + `spine-godot`（原生桌面 + 导出 Web）**
-     - 优点：编辑器所见即所得，做复杂冒险岛大地图、动画状态机、粒子特效效率高。
-     - 缺点：Web 导出首屏 WASM + PCK 体积较大（30~100MB+），且商店/大厅 UI 难以直接复用我们的 React + `lilyco-ui` 组件库。
-2. **首版核心玩法切入点（M1 先打穿哪一个）**：
-   - **切入点 A：1v1 精品格斗对战（先把 2~3 个原创 Spine 角色的 BVN 手感、朝向、远程、连招、必杀、AI 打磨到 100% 丝滑，附带自动化回归测试）**
-   - **切入点 B：冒险岛横版刷怪闯关（先做 1 张多层平台大地图 + 3 波小兵 + 1 个巨兽 Boss + 掉落与升级）**
+### 已拍板的 M0 核心技术决策（正式锁定）
+1. **客户端主引擎：纯 Web TypeScript + `@esotericsoftware/spine-canvas@4.2`（Web-First 秒开引流）**
+   - 理由：首屏包体轻量（< 2MB），打开 `lilyco42.top` 秒开（相比 Godot Web 40~100MB WASM 转化率高一个量级）；与 React + `@lyco-team/lilyco-ui` 无缝组合打造高质感大厅、UI 主题换肤与 UGC 创作者工坊；战斗内核纯 TypeScript 无头解耦，支持 `bun test` 确定性自动化回归测试，彻底杜绝“朝向翻转、远程无伤害”等低级 bug。
+2. **首版垂直切片：双模式同步打穿（1v1 BVN 格斗对战 + 冒险岛无双闯关）**
+   - 1v1 格斗验证高强度竞技手感与自动化判定测试；
+   - 冒险岛无双闯关（参考 BVN 3.7 `MusouFightSession.as`）验证多层平台跳跃、波次刷怪、巨兽 Boss、金币/经验掉落升级与战绩排行闭环。
+3. **后端底座：自包含 Rust 服务（`server/`，Axum + SQLite + WebSocket 联机房 + OpenUI SSE 运营流）**
+   - 遵循 `lilyco` 工程规范（单二进制零外部依赖、SQLite 持久化、REST + WS + OpenUI SSE），仓库克隆后 `cargo run` 开箱即用。
 
 ---
 
